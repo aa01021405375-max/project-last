@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { feeAtPrice, margin, priceForTargetMargin, profit } from './finance.js'
 import { applySaleInventory } from './inventory.js'
+import { compressProductImage, normalizeProductImage } from './product-image.js'
 
 const productCategories = ['패션', '리빙', '테크', '뷰티', '기타']
 const money = n => `${Math.round(n).toLocaleString('ko-KR')}원`
@@ -71,6 +72,8 @@ const readProducts = () => {
       id: String(id),
       name: name.trim(),
       category: category.trim(),
+      description: typeof product.description === 'string' ? product.description.slice(0, 500) : '',
+      image: normalizeProductImage(product.image),
       cost,
       price,
       shipping,
@@ -106,6 +109,8 @@ const readSales = () => {
 const blankProduct = () => ({
   name: '',
   category: '',
+  description: '',
+  image: '',
   cost: '',
   price: '',
   shipping: '',
@@ -121,7 +126,6 @@ export default function App(){
   const [sales,setSales]=useState(readSales)
   const [dateRange,setDateRange]=useState(()=>({...monthRange(),mode:'this-month'}))
   const [toast,setToast]=useState('')
-  useEffect(()=>localStorage.setItem('sellerfit-products',JSON.stringify(products)),[products])
   useEffect(()=>localStorage.setItem('sellerfit-sales',JSON.stringify(sales)),[sales])
   useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(null),2500);return()=>clearTimeout(t)},[toast])
   const map=useMemo(()=>new Map(products.map(p=>[p.id,p])),[products])
@@ -169,18 +173,36 @@ export default function App(){
   const productChart=useMemo(()=>productStats.map(({name,순이익})=>({name,순이익})).sort((a,b)=>b.순이익-a.순이익),[productStats])
 
   const notify=(message,type='success')=>setToast({message,type})
+  const persistProducts=nextProducts=>{
+    try{
+      localStorage.setItem('sellerfit-products',JSON.stringify(nextProducts))
+    }catch{
+      notify('상품 정보를 브라우저에 저장하지 못했습니다. 저장 공간을 확인해주세요.','error')
+      return false
+    }
+    setProducts(nextProducts)
+    return true
+  }
   const choosePeriod=mode=>{
     if(mode==='all'){setDateRange({mode,start:'',end:''});return}
     if(mode==='custom'){setDateRange(current=>({...current,mode}));return}
     setDateRange({...monthRange(mode==='last-month'?-1:0),mode})
   }
   const changeDateRange=(key,value)=>setDateRange(current=>({...current,mode:'custom',[key]:value}))
-  const addProduct=p=>{setProducts(v=>[...v,{...p,id:'p'+Date.now()}]);notify('상품이 등록되었습니다')}
-  const updateProduct=p=>{setProducts(v=>v.map(i=>i.id===p.id?p:i));notify('상품 정보가 수정되었습니다')}
+  const addProduct=p=>{
+    if(!persistProducts([...products,{...p,id:'p'+Date.now()}]))return false
+    notify('상품이 등록되었습니다')
+    return true
+  }
+  const updateProduct=p=>{
+    if(!persistProducts(products.map(item=>item.id===p.id?p:item)))return false
+    notify('상품 정보가 수정되었습니다')
+    return true
+  }
   const deleteProduct=id=>{
     const product=products.find(item=>item.id===id)
     if(!product||!window.confirm(`"${product.name}" 상품과 연결된 판매 기록도 함께 삭제할까요?`))return
-    setProducts(v=>v.filter(item=>item.id!==id))
+    if(!persistProducts(products.filter(item=>item.id!==id)))return
     setSales(v=>v.filter(sale=>sale.productId!==id))
     notify('상품이 삭제되었습니다')
   }
@@ -196,7 +218,7 @@ export default function App(){
     if(!isValidDate(s.date)){notify('판매 날짜를 확인해주세요.','error');return false}
     const result=applySaleInventory(products,null,s)
     if(!result.ok){inventoryFailure(result);return false}
-    setProducts(result.products)
+    if(!persistProducts(result.products))return false
     setSales(current=>[...current,{...s,id:'s'+Date.now(),...snapshotSaleCosts(product)}])
     notify('판매 기록이 등록되었습니다')
     return true
@@ -214,7 +236,7 @@ export default function App(){
     const costs=previous.productId===s.productId&&previousProduct
       ?snapshotSaleValues(saleValues(previous,previousProduct))
       :snapshotSaleCosts(product)
-    setProducts(result.products)
+    if(!persistProducts(result.products))return false
     setSales(current=>current.map(sale=>sale.id===s.id?{...s,...costs}:sale))
     notify('판매 기록이 수정되었습니다')
     return true
@@ -224,7 +246,7 @@ export default function App(){
     if(!previous){notify('삭제할 판매 기록을 찾을 수 없습니다.','error');return false}
     const result=applySaleInventory(products,previous,null)
     if(!result.ok){inventoryFailure(result);return false}
-    setProducts(result.products)
+    if(!persistProducts(result.products))return false
     setSales(current=>current.filter(sale=>sale.id!==s.id))
     notify('판매 기록이 삭제되었습니다')
     return true
@@ -419,6 +441,8 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
   const [query,setQuery]=useState('')
   const [categoryFilter,setCategoryFilter]=useState('')
   const [sortBy,setSortBy]=useState('profit-desc')
+  const [imageError,setImageError]=useState('')
+  const [imageLoading,setImageLoading]=useState(false)
   const categories=[...new Set(products.map(product=>product.category))].sort((a,b)=>a.localeCompare(b,'ko'))
   const soldByProduct=useMemo(()=>sales.reduce((totals,sale)=>{
     totals.set(sale.productId,(totals.get(sale.productId)??0)+sale.quantity)
@@ -476,6 +500,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
     const product={
       ...form,
       name:form.name.trim(),
+      description:form.description.trim(),
       cost:Number(form.cost),
       price:Number(form.price),
       shipping:Number(form.shipping),
@@ -483,23 +508,44 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
       feeRate:feeRateValue,
       stock:Number(form.stock),
     }
+    const saved=editing
+      ?onUpdate({...product,id:editing.id})
+      :onAdd(product)
+    if(saved===false)return
     if(editing){
-      onUpdate({...product,id:editing.id})
       setEditing(null)
-    }else{
-      onAdd(product)
     }
+    setImageError('')
     setForm(blankProduct())
   }
 
   const edit=product=>{
     setEditing(product)
     setForm({...product,feeRate:String(product.feeRate??0)})
+    setImageError('')
   }
 
   const cancelEdit=()=>{
     setEditing(null)
+    setImageError('')
     setForm(blankProduct())
+  }
+
+  const changeImage=async event=>{
+    const input=event.currentTarget
+    const file=input.files?.[0]
+    if(!file)return
+    setImageError('')
+    setImageLoading(true)
+    try{
+      const image=await compressProductImage(file)
+      setForm(current=>({...current,image}))
+    }catch(error){
+      setImageError(error instanceof Error?error.message:'사진을 처리하지 못했습니다.')
+    }finally{
+      setImageLoading(false)
+      input.value=''
+    }
   }
 
   return <div className="workspace-grid">
@@ -521,6 +567,27 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
             {productCategories.map(item=><option key={item} value={item}>{item}</option>)}
           </select>
         </label>
+        <label className="field full">
+          <span>상품 설명 <small>(선택 · 최대 500자)</small></span>
+          <textarea maxLength="500" rows="3" value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="상품의 특징이나 구매 포인트를 간단히 적어주세요."/>
+        </label>
+        <div className="field full">
+          <span>상품 사진 <small>(선택 · JPG, PNG, WebP · 최대 10MB)</small></span>
+          <div className="product-image-control">
+            {form.image
+              ? <img className="product-image-preview" src={form.image} alt="상품 사진 미리보기"/>
+              : <div className="product-image-placeholder" aria-hidden="true">사진</div>}
+            <div className="product-image-actions">
+              <label className="secondary-button image-select-button">
+                {imageLoading?'사진 처리 중…':form.image?'사진 변경':'사진 선택'}
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={changeImage} disabled={imageLoading}/>
+              </label>
+              {form.image&&<button type="button" className="text-button image-remove-button" onClick={()=>setForm({...form,image:''})}>사진 삭제</button>}
+              <small>사진은 크기를 줄여 이 브라우저에만 저장됩니다.</small>
+            </div>
+          </div>
+          {imageError&&<p className="form-warning" role="alert">{imageError}</p>}
+        </div>
         <label className="field">
           <span>상품 원가 <em>필수</em></span>
           <input required type="number" min="0" step="1" value={form.cost} onChange={e=>setForm({...form,cost:e.target.value})} placeholder="0"/>
@@ -548,7 +615,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
         {previewReady&&profit(previewProduct)<0&&<p className="form-warning full">{Number(form.cost)>Number(form.price)?'상품 원가가 판매 가격보다 높습니다.':'입력한 비용이 판매 가격 이상이어서 손실이 예상됩니다.'} 비용을 확인해주세요.</p>}
         <div className="form-actions full">
           {editing&&<button type="button" className="secondary-button" onClick={cancelEdit}>취소</button>}
-          <button className="primary-button" type="submit">{editing?'상품 수정하기':'상품 등록하기'}</button>
+          <button className="primary-button" type="submit" disabled={imageLoading}>{editing?'상품 수정하기':'상품 등록하기'}</button>
         </div>
       </form>
     </section>
@@ -583,7 +650,12 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
           <table className="product-list-table">
             <thead><tr><th>상품명</th><th>원가</th><th>판매 가격</th><th>예상 순이익</th><th>수익률</th><th>누적 판매</th><th>현재 재고</th><th><span className="visually-hidden">관리</span></th></tr></thead>
             <tbody>{filteredProducts.map(product=><tr key={product.id}>
-              <td><div className="table-product"><span className="product-dot" style={{background:product.color}}>{product.name[0]}</span><div><strong>{product.name}</strong><small>{product.category}</small></div></div></td>
+              <td><div className="table-product">
+                {product.image
+                  ? <img className="product-table-image" src={product.image} alt={`${product.name} 사진`}/>
+                  : <span className="product-dot" style={{background:product.color}}>{product.name[0]}</span>}
+                <div><strong>{product.name}</strong><small>{product.category}</small>{product.description&&<small className="product-description">{product.description}</small>}</div>
+              </div></td>
               <td>{money(product.cost)}</td>
               <td>{money(product.price)}</td>
               <td className={profit(product)>=0?'profit-value':'loss-value'}>

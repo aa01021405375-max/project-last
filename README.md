@@ -1,16 +1,35 @@
-# React + Vite
+# SELLERFIT
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+판매 상품, 비용, 재고와 판매 기록을 한곳에서 관리하고 예상 수익을 확인하는 React + Vite 웹앱입니다.
 
-Currently, two official plugins are available:
+## 주요 기능
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- 상품 등록, 수정, 삭제와 검색·분류·정렬
+- 상품 설명과 사진 등록 (사진은 압축 후 현재 브라우저의 localStorage에 저장)
+- 고정 및 비율 수수료를 반영한 예상 순이익·수익률과 목표 판매가 계산
+- 판매 등록·수정·삭제에 따른 재고 조정
+- 기간별 대시보드, 판매 통계 및 그래프
+- AAPL·MSFT 시세 카드
 
-## React Compiler
+## 로컬 실행
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```bash
+npm install
+npm run dev
+```
 
-## Expanding the Oxlint configuration
+테스트와 프로덕션 빌드는 다음 명령으로 확인할 수 있습니다.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+```bash
+npm test
+npm run build
+```
+
+모든 상품·판매 데이터는 현재 브라우저의 localStorage에 보관되며, 다른 브라우저나 기기와 자동 동기화되지 않습니다. 상품 사진은 용량을 줄여 저장되지만 브라우저 저장 공간을 공유하므로 필요한 사진만 등록하는 것을 권장합니다.
+
+## Netlify 배포
+
+- Build command: `npm run build`
+- Publish directory: `dist`
+- SPA 새로고침 경로 처리는 `public/_redirects`에 설정되어 있습니다.
+- 시세 카드에 필요한 Vite 환경 변수는 Netlify 사이트 설정의 환경 변수에 등록하고, 값을 저장소에 커밋하지 마세요.
