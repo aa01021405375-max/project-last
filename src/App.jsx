@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { feeAtPrice, margin, priceForTargetMargin, profit } from './finance.js'
 
 const productCategories = ['패션', '리빙', '테크', '뷰티', '기타']
 const money = n => `${Math.round(n).toLocaleString('ko-KR')}원`
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback } }
-const profit = p => p.price-p.cost-p.shipping-p.fee
-const margin = p => p.price > 0 ? profit(p)/p.price*100 : 0
+const profitStatus = product => {
+  const rate = margin(product)
+  if (profit(product) < 0) return { kind: 'loss', label: '손실 예상' }
+  if (rate >= 30) return { kind: 'high', label: '고수익' }
+  if (rate < 10) return { kind: 'low', label: '저수익' }
+  return { kind: 'healthy', label: '양호' }
+}
 const readProducts = () => {
   const stored = read('sellerfit-products', [])
   if (!Array.isArray(stored)) return []
@@ -14,11 +20,12 @@ const readProducts = () => {
   return stored.reduce((valid, product) => {
     if (!product || typeof product !== 'object') return valid
     const { id, name, category, cost, price, shipping, fee, stock } = product
-    const numericValues = [cost, price, shipping, fee, stock]
+    const feeRate = product.feeRate ?? 0
+    const numericValues = [cost, price, shipping, fee, feeRate, stock]
     if ((typeof id !== 'string' && typeof id !== 'number') || !String(id).trim()) return valid
     if (typeof name !== 'string' || !name.trim() || typeof category !== 'string' || !category.trim()) return valid
     if (!numericValues.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return valid
-    if (price <= 0 || !Number.isInteger(stock) || ids.has(String(id))) return valid
+    if (price <= 0 || feeRate >= 100 || !Number.isInteger(stock) || ids.has(String(id))) return valid
 
     ids.add(String(id))
     valid.push({
@@ -29,6 +36,7 @@ const readProducts = () => {
       price,
       shipping,
       fee,
+      feeRate,
       stock,
       color: typeof product.color === 'string' && /^#[\da-f]{6}$/i.test(product.color) ? product.color : '#6259d9',
     })
@@ -63,6 +71,7 @@ const blankProduct = () => ({
   price: '',
   shipping: '',
   fee: '',
+  feeRate: '0',
   stock: '',
   color: '#6259d9',
 })
@@ -77,7 +86,7 @@ export default function App(){
   useEffect(()=>localStorage.setItem('sellerfit-sales',JSON.stringify(sales)),[sales])
   useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(null),2500);return()=>clearTimeout(t)},[toast])
   const map=useMemo(()=>new Map(products.map(p=>[p.id,p])),[products])
-  const metrics=useMemo(()=>sales.reduce((r,s)=>{const p=map.get(s.productId);if(!p)return r;r.revenue+=p.price*s.quantity;r.cost+=p.cost*s.quantity;r.shipping+=p.shipping*s.quantity;r.fee+=p.fee*s.quantity;return r},{revenue:0,cost:0,shipping:0,fee:0}),[sales,map])
+  const metrics=useMemo(()=>sales.reduce((r,s)=>{const p=map.get(s.productId);if(!p)return r;r.revenue+=p.price*s.quantity;r.cost+=p.cost*s.quantity;r.shipping+=p.shipping*s.quantity;r.fee+=feeAtPrice(p)*s.quantity;return r},{revenue:0,cost:0,shipping:0,fee:0}),[sales,map])
   const net=metrics.revenue-metrics.cost-metrics.shipping-metrics.fee
   const monthly=useMemo(()=>{const r=new Map();sales.forEach(s=>{const p=map.get(s.productId);if(!p)return;const k=s.date.slice(0,7);const row=r.get(k)||{month:k+'월',매출:0,순이익:0};row.매출+=p.price*s.quantity;row.순이익+=profit(p)*s.quantity;r.set(k,row)});return [...r.values()].sort((a,b)=>a.month.localeCompare(b.month))},[sales,map])
   const productChart=useMemo(()=>products.map(p=>({name:p.name,순이익:sales.filter(s=>s.productId===p.id).reduce((n,s)=>n+profit(p)*s.quantity,0)})).sort((a,b)=>b.순이익-a.순이익),[products,sales])
@@ -257,6 +266,20 @@ function Products({products,onAdd,onUpdate,onDelete,onNotify}){
     }
     return visible.sort(comparators[sortBy]??((a,b)=>a.name.localeCompare(b.name,'ko')))
   },[products,query,categoryFilter,sortBy])
+  const maxProfitMagnitude=Math.max(0,...filteredProducts.map(product=>Math.abs(profit(product))))
+  const feeRateValue=form.feeRate===''?0:Number(form.feeRate)
+  const previewReady=['cost','price','shipping','fee'].every(field=>form[field]!==''&&Number.isFinite(Number(form[field]))&&Number(form[field])>=0)
+    &&Number(form.price)>0
+    &&Number.isFinite(feeRateValue)
+    &&feeRateValue>=0
+    &&feeRateValue<100
+  const previewProduct=previewReady?{
+    cost:Number(form.cost),
+    price:Number(form.price),
+    shipping:Number(form.shipping),
+    fee:Number(form.fee),
+    feeRate:feeRateValue,
+  }:null
 
   const submit=e=>{
     e.preventDefault()
@@ -266,6 +289,12 @@ function Products({products,onAdd,onUpdate,onDelete,onNotify}){
     const numericFields=['cost','price','shipping','fee','stock']
     if(numericFields.some(field=>form[field]===''||!Number.isFinite(Number(form[field]))||Number(form[field])<0)){
       return onNotify('원가, 판매 가격, 배송비, 수수료, 재고를 올바르게 입력해주세요.','error')
+    }
+    if(['cost','price','shipping','fee'].some(field=>!Number.isInteger(Number(form[field])))){
+      return onNotify('금액은 원 단위 정수로 입력해주세요.','error')
+    }
+    if(!Number.isFinite(feeRateValue)||feeRateValue<0||feeRateValue>=100){
+      return onNotify('판매 수수료율은 0% 이상 100% 미만으로 입력해주세요.','error')
     }
     if(Number(form.price)<=0)return onNotify('판매 가격은 0보다 큰 금액을 입력해주세요.','error')
     if(!Number.isInteger(Number(form.stock)))return onNotify('재고 수량은 정수로 입력해주세요.','error')
@@ -277,6 +306,7 @@ function Products({products,onAdd,onUpdate,onDelete,onNotify}){
       price:Number(form.price),
       shipping:Number(form.shipping),
       fee:Number(form.fee),
+      feeRate:feeRateValue,
       stock:Number(form.stock),
     }
     if(editing){
@@ -290,7 +320,7 @@ function Products({products,onAdd,onUpdate,onDelete,onNotify}){
 
   const edit=product=>{
     setEditing(product)
-    setForm({...product})
+    setForm({...product,feeRate:String(product.feeRate??0)})
   }
 
   const cancelEdit=()=>{
@@ -330,13 +360,18 @@ function Products({products,onAdd,onUpdate,onDelete,onNotify}){
           <input required type="number" min="0" step="1" value={form.shipping} onChange={e=>setForm({...form,shipping:e.target.value})} placeholder="0"/>
         </label>
         <label className="field">
-          <span>판매 수수료 <em>필수</em></span>
+          <span>고정 판매 수수료 <em>필수</em></span>
           <input required type="number" min="0" step="1" value={form.fee} onChange={e=>setForm({...form,fee:e.target.value})} placeholder="0"/>
+        </label>
+        <label className="field">
+          <span>판매 수수료율 (미입력 시 0%)</span>
+          <input type="number" min="0" max="99.99" step="0.01" value={form.feeRate} onChange={e=>setForm({...form,feeRate:e.target.value})} placeholder="0"/>
         </label>
         <label className="field full">
           <span>재고 수량 <em>필수</em></span>
           <input required type="number" min="0" step="1" value={form.stock} onChange={e=>setForm({...form,stock:e.target.value})} placeholder="0"/>
         </label>
+        {previewReady&&profit(previewProduct)<0&&<p className="form-warning full">{Number(form.cost)>Number(form.price)?'상품 원가가 판매 가격보다 높습니다.':'입력한 비용이 판매 가격 이상이어서 손실이 예상됩니다.'} 비용을 확인해주세요.</p>}
         <div className="form-actions full">
           {editing&&<button type="button" className="secondary-button" onClick={cancelEdit}>취소</button>}
           <button className="primary-button" type="submit">{editing?'상품 수정하기':'상품 등록하기'}</button>
@@ -377,8 +412,14 @@ function Products({products,onAdd,onUpdate,onDelete,onNotify}){
               <td><div className="table-product"><span className="product-dot" style={{background:product.color}}>{product.name[0]}</span><div><strong>{product.name}</strong><small>{product.category}</small></div></div></td>
               <td>{money(product.cost)}</td>
               <td>{money(product.price)}</td>
-              <td className={profit(product)>=0?'profit-value':'loss-value'}>{money(profit(product))}</td>
-              <td>{margin(product).toFixed(1)}%</td>
+              <td className={profit(product)>=0?'profit-value':'loss-value'}>
+                <div className="profit-cell">
+                  <strong>{money(profit(product))}</strong>
+                  <span className="profit-mini-track"><i className={profit(product)<0?'negative':''} style={{width:`${maxProfitMagnitude?Math.abs(profit(product))/maxProfitMagnitude*100:0}%`}}/></span>
+                  <small className={`profit-status ${profitStatus(product).kind}`}>{profitStatus(product).label}</small>
+                </div>
+              </td>
+              <td><span className={`margin-badge ${profitStatus(product).kind}`}>{margin(product).toFixed(1)}%</span></td>
               <td><span className={product.stock<=10?'stock-low':'stock-ok'}>{product.stock}개</span></td>
               <td><div className="row-actions"><button type="button" onClick={()=>edit(product)}>수정</button><button type="button" className="danger" onClick={()=>onDelete(product.id)}>삭제</button></div></td>
             </tr>)}</tbody>
@@ -400,11 +441,64 @@ function Sales({sales,products,map,onAdd,onDelete,onExport}){
 }
 
 function Calculator({products}){
-  const [id,setId]=useState(products[0]?.id||''),[target,setTarget]=useState(35)
+  const [id,setId]=useState(products[0]?.id||''),[target,setTarget]=useState('35')
   const p=products.find(x=>x.id===id)
-  const base=p?p.cost+p.shipping+p.fee:0
-  const targetPrice=target<100?base/(1-target/100):0
-  const gap=p?targetPrice-p.price:0
-  return <div className="calculator-layout"><section className="panel calculator-panel"><PanelHeader title="상품 수익 계산" subtitle="상품의 판매가와 비용을 기준으로 수익을 계산합니다."/><label className="field full calculator-select"><span>분석할 상품</span><select value={id} onChange={e=>setId(e.target.value)}>{products.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>{p?<><div className="calculation-list"><div><span>판매 가격</span><b>{money(p.price)}</b></div><div><span>상품 원가</span><b>- {money(p.cost)}</b></div><div><span>배송비</span><b>- {money(p.shipping)}</b></div><div><span>판매 수수료</span><b>- {money(p.fee)}</b></div><div className="calculation-total"><span>예상 순이익</span><b>{money(profit(p))}</b></div></div><div className="margin-result"><span>예상 수익률</span><strong>{margin(p).toFixed(1)}%</strong><div className="margin-track"><span style={{width:`${Math.max(0,Math.min(100,margin(p)))}%`}}/></div></div></>:<EmptyState title="상품을 먼저 등록해주세요" description="상품을 등록하면 순이익과 수익률을 계산합니다."/>}</section>
-  <section className="panel target-panel"><PanelHeader title="목표 수익률 판매가" subtitle="원하는 수익률을 달성할 권장 판매가를 계산합니다."/>{p?<><label className="target-input"><span>목표 수익률</span><div><input type="number" min="0" max="99" value={target} onChange={e=>setTarget(Math.max(0,Math.min(99,Number(e.target.value))))}/><b>%</b></div></label><div className="target-result"><span>권장 판매가</span><strong>{money(targetPrice)}</strong><p className={gap>=0?'positive':''}>{gap>=0?`${money(gap)} 높게 설정 권장`:`${money(Math.abs(gap))} 낮춰도 목표 달성`}</p></div><div className="target-compare"><div><span>현재 판매가</span><strong>{money(p.price)}</strong></div><div><span>목표 수익률</span><strong>{target}%</strong></div></div></>:<EmptyState title="상품을 먼저 등록해주세요" description="상품을 등록하면 목표 판매가를 계산할 수 있습니다."/>}</section></div>
+  const targetNumber=Number(target)
+  const validTarget=target!==''&&Number.isFinite(targetNumber)&&targetNumber>=0&&targetNumber<100
+  const targetPrice=p&&validTarget?priceForTargetMargin(p,targetNumber):null
+  const currentProfit=p?profit(p):0
+  const targetProfit=p&&targetPrice!==null?profit(p,targetPrice):0
+  const priceGap=p&&targetPrice!==null?targetPrice-p.price:0
+  const profitGap=targetProfit-currentProfit
+  return <div className="calculator-layout">
+    <section className="panel calculator-panel">
+      <PanelHeader title="상품 수익 계산" subtitle="판매 과정에서 입력한 비용을 반영한 예상 금액입니다."/>
+      <label className="field full calculator-select">
+        <span>분석할 상품</span>
+        <select value={id} onChange={e=>setId(e.target.value)}>{products.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
+      </label>
+      {p?<>
+        <div className="calculation-list">
+          <div><span>판매 가격</span><b>{money(p.price)}</b></div>
+          <div><span>상품 원가</span><b>- {money(p.cost)}</b></div>
+          <div><span>배송비</span><b>- {money(p.shipping)}</b></div>
+          <div><span>고정 판매 수수료</span><b>- {money(p.fee)}</b></div>
+          <div><span>판매 수수료율 ({p.feeRate}%)</span><b>- {money(p.price*p.feeRate/100)}</b></div>
+          <div className="calculation-total"><span>예상 순이익</span><b className={currentProfit<0?'negative-text':''}>{money(currentProfit)}</b></div>
+        </div>
+        <div className={`margin-result ${currentProfit<0?'negative-result':''}`}>
+          <span>예상 수익률</span><strong>{margin(p).toFixed(1)}%</strong>
+          <div className="margin-track"><span style={{width:`${Math.max(0,Math.min(100,margin(p)))}%`}}/></div>
+        </div>
+        {currentProfit<0&&<p className="calculation-warning">현재 입력한 비용 기준으로 손실이 예상됩니다.</p>}
+        <p className="estimate-note">결제·정산 금액이 아닌, 입력한 비용을 기준으로 계산한 예상치입니다.</p>
+      </>:<EmptyState title="상품을 먼저 등록해주세요" description="상품을 등록하면 순이익과 수익률을 계산합니다."/>}
+    </section>
+    <section className="panel target-panel">
+      <PanelHeader title="목표 수익률 판매가" subtitle="비례 수수료를 반영해 목표 수익률에 필요한 가격을 계산합니다."/>
+      {p?<>
+        <label className="target-input">
+          <span>목표 수익률</span>
+          <div><input type="number" min="0" max="99.99" step="0.1" value={target} onChange={e=>setTarget(e.target.value)}/><b>%</b></div>
+        </label>
+        {targetPrice!==null
+          ? <>
+            <div className="target-result">
+              <span>권장 판매가</span>
+              <strong>{money(targetPrice)}</strong>
+              <p className={priceGap>=0?'positive':''}>{priceGap===0?'현재 판매가와 같습니다.':priceGap>0?`${money(priceGap)} 인상 권장`:`${money(Math.abs(priceGap))} 낮춰도 목표 달성`}</p>
+            </div>
+            <div className="target-compare">
+              <div><span>현재 판매가</span><strong>{money(p.price)}</strong></div>
+              <div><span>권장 판매가</span><strong>{money(targetPrice)}</strong></div>
+              <div><span>현재 예상 순이익</span><strong className={currentProfit<0?'negative-text':''}>{money(currentProfit)}</strong></div>
+              <div><span>권장가 예상 순이익</span><strong className={targetProfit<0?'negative-text':''}>{money(targetProfit)}</strong></div>
+            </div>
+            <p className={`target-profit-difference ${profitGap>=0?'positive':''}`}>현재 대비 예상 순이익 {profitGap>=0?'+':''}{money(profitGap)}</p>
+          </>
+          : <p className="target-error" role="alert">{validTarget?'목표 수익률과 수수료율의 합이 100% 미만이어야 계산할 수 있습니다.':'목표 수익률을 0% 이상 100% 미만으로 입력해주세요.'}</p>}
+        <p className="estimate-note">예상 수익은 실제 결제·정산 금액과 다를 수 있습니다.</p>
+      </>:<EmptyState title="상품을 먼저 등록해주세요" description="상품을 등록하면 목표 판매가를 계산할 수 있습니다."/>}
+    </section>
+  </div>
 }
