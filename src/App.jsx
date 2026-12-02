@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { feeAtPrice, margin, priceForTargetMargin, profit } from './finance.js'
 import { applySaleInventory } from './inventory.js'
 import { compressProductImage, normalizeProductImage } from './product-image.js'
@@ -427,16 +427,16 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
         {monthly.length
           ? <div className="chart-body chart-body-monthly">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={monthly} margin={{top:10,right:4,left:0,bottom:4}}>
+              <LineChart data={monthly} margin={{top:10,right:4,left:0,bottom:4}}>
                 <CartesianGrid stroke="#E2E9E3" strokeDasharray="4 5" vertical={false}/>
                 <XAxis dataKey="month" axisLine={false} tickLine={false} tick={chartTick} tickMargin={10} minTickGap={18}/>
                 <YAxis yAxisId="revenue" domain={[0,'auto']} axisLine={false} tickLine={false} tick={{...chartTick,fill:'#39718F'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
                 <YAxis yAxisId="profit" orientation="right" axisLine={false} tickLine={false} tick={{...chartTick,fill:'#A76611'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
                 <Tooltip {...chartTooltipProps} cursor={{fill:'#EDF5EF'}} formatter={value=>money(Number(value))}/>
                 <Legend align="center" verticalAlign="top" height={34} iconType="circle" iconSize={9} wrapperStyle={{fontSize:12,color:'#59685F'}}/>
-                <Bar yAxisId="revenue" dataKey="매출" name="매출" fill="#39718F" barSize={28} maxBarSize={38} radius={[7,7,0,0]}/>
+                <Line yAxisId="revenue" type="monotone" dataKey="매출" name="매출" stroke="#39718F" strokeWidth={3} dot={{r:4,fill:'#39718F',stroke:'#FFFFFF',strokeWidth:2}} activeDot={{r:6,fill:'#39718F',stroke:'#FFFFFF',strokeWidth:2}}/>
                 <Line yAxisId="profit" type="monotone" dataKey="순이익" name="예상 순이익" stroke="#B7791F" strokeWidth={3} dot={{r:4,fill:'#B7791F',stroke:'#FFFFFF',strokeWidth:2}} activeDot={{r:6,fill:'#B7791F',stroke:'#FFFFFF',strokeWidth:2}}/>
-              </ComposedChart>
+              </LineChart>
             </ResponsiveContainer>
           </div>
           : <EmptyState title="조회 기간에 판매 기록이 없습니다" description="다른 기간을 선택하거나 판매 기록을 추가하세요." actionLabel="판매 기록 추가" onAction={onSales}/>}
