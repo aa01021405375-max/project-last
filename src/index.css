@@ -244,8 +244,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .text-button:hover { color: var(--primary-hover); text-decoration: underline; }
 .danger-link { color: var(--negative); }
 .danger-link:hover { color: #a93d3d; text-decoration: underline; }
-.chart-body { height: 250px; padding: 13px 12px 8px 4px; }
-.chart-body.small { height: 215px; }
+.chart-body { height: 320px; padding: 17px 16px 12px 8px; }
+.chart-body-monthly { height: 320px; }
+.chart-body-products { min-height: 300px; padding: 14px 14px 12px 10px; }
 
 .ranking-list { padding: 5px 16px 9px; }
 .ranking-row { display: grid; min-height: 59px; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 9px; border-bottom: 1px solid #f0f1f5; }
@@ -458,6 +459,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .metric-card { min-height: 119px; padding: 13px; }
   .metric-card > strong { font-size: 16px; }
   .chart-grid, .bottom-grid, .workspace-grid, .sales-grid, .calculator-layout { grid-template-columns: 1fr; }
+  .chart-body, .chart-body-monthly { height: 300px; }
   .workspace-grid { align-items: stretch; }
   .product-form { grid-template-columns: 1fr 1fr; }
   .product-toolbar { grid-template-columns: minmax(0, 1fr) minmax(120px, .7fr); }

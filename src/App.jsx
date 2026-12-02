@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { feeAtPrice, margin, priceForTargetMargin, profit } from './finance.js'
 import { applySaleInventory } from './inventory.js'
 import { compressProductImage, normalizeProductImage } from './product-image.js'
@@ -19,6 +19,20 @@ const referenceProductPhoto = product => referenceProductPhotos[product.name] ||
 const productPhoto = product => product.image || referenceProductPhoto(product)
 const productPhotoAlt = product => `${product.name}${product.image ? ' 사진' : ' 참고 이미지'}`
 const money = n => `${Math.round(n).toLocaleString('ko-KR')}원`
+const compactMoney = value => {
+  const amount=Number(value)
+  const absoluteAmount=Math.abs(amount)
+  if(absoluteAmount>=10000)return `${(amount/10000).toLocaleString('ko-KR',{maximumFractionDigits:1})}만`
+  if(absoluteAmount>=1000)return `${(amount/1000).toLocaleString('ko-KR',{maximumFractionDigits:1})}천`
+  return Math.round(amount).toLocaleString('ko-KR')
+}
+const productChartHeight=count=>Math.min(560,Math.max(300,count*42+70))
+const chartTick={fill:'#59685F',fontSize:12,fontWeight:500}
+const chartTooltipProps={
+  contentStyle:{backgroundColor:'#FFFFFF',border:'1px solid #DCE4DE',borderRadius:10,boxShadow:'0 8px 24px rgb(22 36 27 / 12%)',fontSize:12},
+  labelStyle:{color:'#202A24',fontWeight:700,marginBottom:4},
+  itemStyle:{color:'#59685F',padding:'2px 0'},
+}
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback } }
 const dateString = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`
 const isValidDate = value => {
@@ -409,15 +423,40 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
     {!dateRangeValid&&<p className="dashboard-range-note">조회 기간이 올바르지 않아 통계를 표시할 수 없습니다.</p>}
     <section className="chart-grid">
       <article className="panel">
-        <PanelHeader title="월별 매출 · 예상 순이익" subtitle="선택 기간의 저장된 판매 기록 기준"/>
+        <PanelHeader title="월별 매출 · 예상 순이익" subtitle="매출(왼쪽) · 순이익(오른쪽)"/>
         {monthly.length
-          ? <div className="chart-body"><ResponsiveContainer width="100%" height="100%"><AreaChart data={monthly} margin={{top:12,right:8,left:-18,bottom:0}}><defs><linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#087F5B" stopOpacity=".2"/><stop offset="95%" stopColor="#087F5B" stopOpacity="0"/></linearGradient></defs><CartesianGrid stroke="#DCE4DE" vertical={false}/><XAxis dataKey="month" axisLine={false} tickLine={false} tick={{fill:'#59685F',fontSize:10}}/><YAxis axisLine={false} tickLine={false} tick={{fill:'#59685F',fontSize:10}} tickFormatter={v=>`${Math.round(v/10000)}만`}/><Tooltip formatter={v=>money(Number(v))} contentStyle={{backgroundColor:'#FFFFFF',border:'1px solid #DCE4DE',borderRadius:8,color:'#202A24'}} labelStyle={{color:'#202A24'}} itemStyle={{color:'#59685F'}}/><Legend align="right" verticalAlign="top" height={24} wrapperStyle={{color:'#59685F'}}/><Area type="monotone" dataKey="매출" stroke="#087F5B" strokeWidth={3} fill="url(#salesFill)" dot={{r:3,fill:'#087F5B',stroke:'#F4F6F2',strokeWidth:2}}/><Area type="monotone" dataKey="순이익" stroke="#39865F" strokeWidth={2} fill="none" dot={{r:3,fill:'#39865F',stroke:'#F4F6F2',strokeWidth:2}}/></AreaChart></ResponsiveContainer></div>
+          ? <div className="chart-body chart-body-monthly">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={monthly} margin={{top:10,right:4,left:0,bottom:4}}>
+                <CartesianGrid stroke="#E2E9E3" strokeDasharray="4 5" vertical={false}/>
+                <XAxis dataKey="month" axisLine={false} tickLine={false} tick={chartTick} tickMargin={10} minTickGap={18}/>
+                <YAxis yAxisId="revenue" domain={[0,'auto']} axisLine={false} tickLine={false} tick={{...chartTick,fill:'#39718F'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
+                <YAxis yAxisId="profit" orientation="right" axisLine={false} tickLine={false} tick={{...chartTick,fill:'#A76611'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
+                <Tooltip {...chartTooltipProps} cursor={{fill:'#EDF5EF'}} formatter={value=>money(Number(value))}/>
+                <Legend align="center" verticalAlign="top" height={34} iconType="circle" iconSize={9} wrapperStyle={{fontSize:12,color:'#59685F'}}/>
+                <Bar yAxisId="revenue" dataKey="매출" name="매출" fill="#39718F" barSize={28} maxBarSize={38} radius={[7,7,0,0]}/>
+                <Line yAxisId="profit" type="monotone" dataKey="순이익" name="예상 순이익" stroke="#B7791F" strokeWidth={3} dot={{r:4,fill:'#B7791F',stroke:'#FFFFFF',strokeWidth:2}} activeDot={{r:6,fill:'#B7791F',stroke:'#FFFFFF',strokeWidth:2}}/>
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
           : <EmptyState title="조회 기간에 판매 기록이 없습니다" description="다른 기간을 선택하거나 판매 기록을 추가하세요." actionLabel="판매 기록 추가" onAction={onSales}/>}
       </article>
       <article className="panel">
         <PanelHeader title="상품별 판매량" subtitle="선택 기간의 누적 판매 수량"/>
         {quantityChart.length
-          ? <div className="chart-body"><ResponsiveContainer width="100%" height="100%"><BarChart data={quantityChart} layout="vertical" margin={{top:8,right:18,left:10,bottom:0}}><CartesianGrid stroke="#DCE4DE" horizontal={false}/><XAxis type="number" allowDecimals={false} tick={{fill:'#59685F',fontSize:10}} axisLine={{stroke:'#C9D4CC'}} tickLine={{stroke:'#C9D4CC'}}/><YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={{fill:'#59685F',fontSize:10}} width={82}/><Tooltip formatter={value=>`${Number(value)}개`} contentStyle={{backgroundColor:'#FFFFFF',border:'1px solid #DCE4DE',borderRadius:8,color:'#202A24'}} labelStyle={{color:'#202A24'}} itemStyle={{color:'#59685F'}}/><Bar dataKey="판매량" fill="#087F5B" radius={[0,7,7,0]} barSize={16}/></BarChart></ResponsiveContainer></div>
+          ? <div className="chart-body chart-body-products" style={{height:productChartHeight(quantityChart.length)}}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={quantityChart} layout="vertical" margin={{top:6,right:54,left:4,bottom:8}} barCategoryGap="24%">
+                <CartesianGrid stroke="#E2E9E3" strokeDasharray="4 5" horizontal={false}/>
+                <XAxis type="number" domain={[0,'dataMax']} allowDecimals={false} tickCount={5} tick={chartTick} axisLine={{stroke:'#C9D4CC'}} tickLine={false} tickMargin={8}/>
+                <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={chartTick} tickFormatter={name=>name.length>8?`${name.slice(0,7)}…`:name} interval={0} width={112}/>
+                <Tooltip {...chartTooltipProps} cursor={{fill:'#EDF5EF'}} formatter={value=>[`${Number(value).toLocaleString('ko-KR')}개`,'판매 수량']}/>
+                <Bar dataKey="판매량" name="판매 수량" fill="#39718F" radius={[0,8,8,0]} barSize={20} maxBarSize={24}>
+                  <LabelList dataKey="판매량" position="right" formatter={value=>`${Number(value).toLocaleString('ko-KR')}개`} fill="#43534A" fontSize={12} fontWeight={700}/>
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
           : <EmptyState title="비교할 판매량이 없습니다" description="선택 기간에 판매된 상품이 없습니다."/>}
       </article>
     </section>
@@ -425,7 +464,20 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
       <article className="panel">
         <PanelHeader title="상품별 예상 순이익" subtitle="판매 수량과 판매 당시 입력 비용 기준"/>
         {productChart.length
-          ? <div className="chart-body small"><ResponsiveContainer width="100%" height="100%"><BarChart data={productChart} layout="vertical" margin={{top:8,right:24,left:12,bottom:0}}><CartesianGrid stroke="#DCE4DE" horizontal={false}/><XAxis type="number" hide/><YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={{fill:'#59685F',fontSize:10}} width={82}/><Tooltip formatter={value=>money(Number(value))} contentStyle={{backgroundColor:'#FFFFFF',border:'1px solid #DCE4DE',borderRadius:8,color:'#202A24'}} labelStyle={{color:'#202A24'}} itemStyle={{color:'#59685F'}}/><Bar dataKey="순이익" fill="#087F5B" radius={[0,7,7,0]} barSize={16}>{productChart.map((entry,index)=><Cell key={`${entry.name}-${index}`} fill={entry.순이익<0?'#BD3F3B':'#087F5B'}/>)}</Bar></BarChart></ResponsiveContainer></div>
+          ? <div className="chart-body chart-body-products" style={{height:productChartHeight(productChart.length)}}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={productChart} layout="vertical" margin={{top:8,right:12,left:4,bottom:8}} barCategoryGap="24%">
+                <CartesianGrid stroke="#E2E9E3" strokeDasharray="4 5" horizontal={false}/>
+                <XAxis type="number" domain={([minimum,maximum])=>[Math.min(0,minimum),Math.max(0,maximum)]} tickFormatter={compactMoney} tickCount={5} tick={chartTick} axisLine={{stroke:'#C9D4CC'}} tickLine={false} tickMargin={8}/>
+                <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={chartTick} tickFormatter={name=>name.length>8?`${name.slice(0,7)}…`:name} interval={0} width={112}/>
+                <ReferenceLine x={0} stroke="#89958D" strokeWidth={1.5}/>
+                <Tooltip {...chartTooltipProps} cursor={{fill:'#EDF5EF'}} formatter={value=>[money(Number(value)),'예상 순이익']}/>
+                <Bar dataKey="순이익" name="예상 순이익" radius={[0,8,8,0]} barSize={20} maxBarSize={24}>
+                  {productChart.map((entry,index)=><Cell key={`${entry.name}-${index}`} fill={entry.순이익<0?'#BD3F3B':'#39718F'}/>)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
           : <EmptyState title="분석할 판매 기록이 없습니다" description="선택 기간에 판매 기록을 등록하면 상품별 수익을 비교할 수 있습니다." actionLabel="판매 기록 추가" onAction={onSales}/>}
       </article>
       <article className="panel">
