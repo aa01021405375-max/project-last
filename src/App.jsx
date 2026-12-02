@@ -1,31 +1,76 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
-const seedProducts = [
-  { id:'p1', name:'린넨 셔츠', category:'패션', cost:28000, price:59000, shipping:3000, fee:5900, stock:42, color:'#6860d8' },
-  { id:'p2', name:'세라믹 머그', category:'리빙', cost:12000, price:32000, shipping:3000, fee:3200, stock:8, color:'#e58b78' },
-  { id:'p3', name:'무선 키보드', category:'테크', cost:45000, price:89000, shipping:3000, fee:8900, stock:26, color:'#3fa995' },
-  { id:'p4', name:'데일리 에코백', category:'패션', cost:9000, price:24000, shipping:2500, fee:2400, stock:3, color:'#dea849' },
-]
-const seedSales = [
-  {id:'s1',productId:'p1',quantity:12,date:'2026-10-07'},
-  {id:'s2',productId:'p2',quantity:18,date:'2026-10-10'},
-  {id:'s3',productId:'p3',quantity:7,date:'2026-10-13'},
-  {id:'s4',productId:'p1',quantity:21,date:'2026-11-03'},
-  {id:'s5',productId:'p4',quantity:16,date:'2026-11-08'},
-  {id:'s6',productId:'p2',quantity:24,date:'2026-11-14'},
-  {id:'s7',productId:'p3',quantity:13,date:'2026-11-22'},
-  {id:'s8',productId:'p1',quantity:18,date:'2026-12-02'},
-]
+const productCategories = ['패션', '리빙', '테크', '뷰티', '기타']
 const money = n => `${Math.round(n).toLocaleString('ko-KR')}원`
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback } }
 const profit = p => p.price-p.cost-p.shipping-p.fee
 const margin = p => p.price > 0 ? profit(p)/p.price*100 : 0
+const readProducts = () => {
+  const stored = read('sellerfit-products', [])
+  if (!Array.isArray(stored)) return []
+
+  const ids = new Set()
+  return stored.reduce((valid, product) => {
+    if (!product || typeof product !== 'object') return valid
+    const { id, name, category, cost, price, shipping, fee, stock } = product
+    const numericValues = [cost, price, shipping, fee, stock]
+    if ((typeof id !== 'string' && typeof id !== 'number') || !String(id).trim()) return valid
+    if (typeof name !== 'string' || !name.trim() || typeof category !== 'string' || !category.trim()) return valid
+    if (!numericValues.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return valid
+    if (price <= 0 || !Number.isInteger(stock) || ids.has(String(id))) return valid
+
+    ids.add(String(id))
+    valid.push({
+      id: String(id),
+      name: name.trim(),
+      category: category.trim(),
+      cost,
+      price,
+      shipping,
+      fee,
+      stock,
+      color: typeof product.color === 'string' && /^#[\da-f]{6}$/i.test(product.color) ? product.color : '#6259d9',
+    })
+    return valid
+  }, [])
+}
+
+const readSales = () => {
+  const stored = read('sellerfit-sales', [])
+  if (!Array.isArray(stored)) return []
+
+  return stored.filter(sale =>
+    sale
+    && typeof sale === 'object'
+    && (typeof sale.id === 'string' || typeof sale.id === 'number')
+    && (typeof sale.productId === 'string' || typeof sale.productId === 'number')
+    && Number.isInteger(sale.quantity)
+    && sale.quantity > 0
+    && typeof sale.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(sale.date),
+  ).map(sale=>({
+    ...sale,
+    id:String(sale.id),
+    productId:String(sale.productId),
+  }))
+}
+
+const blankProduct = () => ({
+  name: '',
+  category: '',
+  cost: '',
+  price: '',
+  shipping: '',
+  fee: '',
+  stock: '',
+  color: '#6259d9',
+})
 
 export default function App(){
   const [view,setView]=useState('dashboard')
-  const [products,setProducts]=useState(()=>read('sellerfit-products',seedProducts))
-  const [sales,setSales]=useState(()=>read('sellerfit-sales',seedSales))
+  const [products,setProducts]=useState(readProducts)
+  const [sales,setSales]=useState(readSales)
   const [period,setPeriod]=useState('2026-12')
   const [toast,setToast]=useState('')
   useEffect(()=>localStorage.setItem('sellerfit-products',JSON.stringify(products)),[products])
@@ -40,7 +85,13 @@ export default function App(){
   const notify=(message,type='success')=>setToast({message,type})
   const addProduct=p=>{setProducts(v=>[...v,{...p,id:'p'+Date.now()}]);notify('상품이 등록되었습니다')}
   const updateProduct=p=>{setProducts(v=>v.map(i=>i.id===p.id?p:i));notify('상품 정보가 수정되었습니다')}
-  const deleteProduct=id=>{setProducts(v=>v.filter(p=>p.id!==id));setSales(v=>v.filter(s=>s.productId!==id));notify('상품이 삭제되었습니다')}
+  const deleteProduct=id=>{
+    const product=products.find(item=>item.id===id)
+    if(!product||!window.confirm(`"${product.name}" 상품과 연결된 판매 기록도 함께 삭제할까요?`))return
+    setProducts(v=>v.filter(item=>item.id!==id))
+    setSales(v=>v.filter(sale=>sale.productId!==id))
+    notify('상품이 삭제되었습니다')
+  }
   const addSale=s=>{const p=map.get(s.productId);if(!p)return notify('상품을 선택해주세요','error');if(s.quantity<1)return notify('판매 수량을 확인해주세요','error');if(s.quantity>p.stock)return notify(`재고가 부족합니다 (남은 재고 ${p.stock}개)`,'error');setSales(v=>[...v,{...s,id:'s'+Date.now()}]);setProducts(v=>v.map(i=>i.id===s.productId?{...i,stock:i.stock-s.quantity}:i));notify('판매 기록이 등록되었습니다')}
   const deleteSale=s=>{setSales(v=>v.filter(i=>i.id!==s.id));setProducts(v=>v.map(p=>p.id===s.productId?{...p,stock:p.stock+s.quantity}:p));notify('판매 기록이 삭제되었습니다')}
   const exportCsv=()=>{const rows=[['날짜','상품명','수량','매출','순이익'],...sales.map(s=>{const p=map.get(s.productId);return p?[s.date,p.name,s.quantity,p.price*s.quantity,profit(p)*s.quantity]:[]})];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.join(',')).join('\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='sellerfit-sales.csv';a.click();URL.revokeObjectURL(url)}
@@ -52,7 +103,7 @@ export default function App(){
     <aside className="sidebar">
       <button className="logo" onClick={()=>setView('dashboard')} aria-label="SELLERFIT 대시보드로 이동"><span className="logo-mark"><i/><i/><i/></span><span>SELLERFIT</span></button>
       <p className="nav-caption">WORKSPACE</p>
-      <nav className="side-nav" aria-label="주요 메뉴">{nav.map(([id,icon,label])=><button key={id} className={'nav-item '+(view===id?'active':'')} aria-current={view===id?'page':undefined} onClick={()=>setView(id)}><NavIcon name={icon}/><span>{label}</span></button>)}</nav>
+      <nav className="side-nav" aria-label="주요 메뉴">{nav.map(([id,icon,label])=><button key={id} className={'nav-item '+(view===id?'active':'')} aria-label={label} aria-current={view===id?'page':undefined} onClick={()=>setView(id)}><NavIcon name={icon}/><span>{label}</span></button>)}</nav>
       <MarketToday/>
       <div className="sidebar-foot"><span className="avatar">고</span><div><strong>고서율</strong><small>판매자 계정</small></div><button className="profile-menu" aria-label="계정 메뉴">···</button></div>
     </aside>
@@ -62,7 +113,7 @@ export default function App(){
         <div className="top-actions"><label className="period-picker"><span>조회 기간</span><input type="month" value={period} onChange={e=>setPeriod(e.target.value)}/></label><button className="primary-button" onClick={()=>setView(view==='products'?'products':'sales')}><span>＋</span>{view==='sales'?'판매 기록 추가':'새 판매 기록'}</button></div>
       </header>
       {view==='dashboard'&&<Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} products={products} sales={sales} onProducts={()=>setView('products')} onSales={()=>setView('sales')}/>}
-      {view==='products'&&<Products products={products} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct}/>}
+      {view==='products'&&<Products products={products} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/>}
       {view==='sales'&&<Sales sales={sales} products={products} map={map} onAdd={addSale} onDelete={deleteSale} onExport={exportCsv}/>}
       {view==='calculator'&&<Calculator products={products}/>}
     </main>
@@ -183,13 +234,162 @@ function EmptyState({title,description,actionLabel,onAction}){
   return <div className="empty-state"><strong>{title}</strong><p>{description}</p>{actionLabel&&<button className="text-button" onClick={onAction}>{actionLabel} →</button>}</div>
 }
 
-function Products({products,onAdd,onUpdate,onDelete}){
-  const empty={name:'',category:'패션',cost:0,price:0,shipping:0,fee:0,stock:0,color:'#6860d8'}
-  const [form,setForm]=useState(empty),[editing,setEditing]=useState(null)
-  const submit=e=>{e.preventDefault();if(!form.name.trim()||form.price<=0||form.stock<0)return;if(editing){onUpdate({...form,id:editing.id});setEditing(null)}else onAdd(form);setForm(empty)}
-  const edit=p=>{setEditing(p);setForm({...p})}
-  return <div className="workspace-grid"><section className="panel product-form-panel"><PanelHeader title={editing?'상품 정보 수정':'새 상품 등록'} subtitle={editing?'선택한 상품의 정보를 변경합니다.':'판매 비용과 재고를 함께 등록합니다.'}/><form className="product-form" onSubmit={submit}><label className="field full"><span>상품명</span><input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="예: 데일리 니트"/></label><label className="field full"><span>카테고리</span><select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}><option>패션</option><option>리빙</option><option>테크</option><option>뷰티</option><option>기타</option></select></label><label className="field"><span>원가</span><input type="number" min="0" value={form.cost||''} onChange={e=>setForm({...form,cost:Number(e.target.value)})}/></label><label className="field"><span>판매가</span><input required type="number" min="1" value={form.price||''} onChange={e=>setForm({...form,price:Number(e.target.value)})}/></label><label className="field"><span>배송비</span><input type="number" min="0" value={form.shipping||''} onChange={e=>setForm({...form,shipping:Number(e.target.value)})}/></label><label className="field"><span>판매 수수료</span><input type="number" min="0" value={form.fee||''} onChange={e=>setForm({...form,fee:Number(e.target.value)})}/></label><label className="field full"><span>재고 수량</span><input required type="number" min="0" value={form.stock||''} onChange={e=>setForm({...form,stock:Number(e.target.value)})}/></label><div className="form-actions full">{editing&&<button type="button" className="secondary-button" onClick={()=>{setEditing(null);setForm(empty)}}>취소</button>}<button className="primary-button" type="submit">{editing?'상품 수정하기':'상품 등록하기'}</button></div></form></section>
-  <section className="panel"><PanelHeader title="등록 상품" subtitle={`총 ${products.length}개 상품`}/><div className="table-wrap"><table><thead><tr><th>상품</th><th>판매가</th><th>예상 순이익</th><th>수익률</th><th>재고</th><th></th></tr></thead><tbody>{products.map(p=><tr key={p.id}><td><div className="table-product"><span className="product-dot" style={{background:p.color}}>{p.name[0]}</span><div><strong>{p.name}</strong><small>{p.category}</small></div></div></td><td>{money(p.price)}</td><td className="profit-value">{money(profit(p))}</td><td>{margin(p).toFixed(1)}%</td><td><span className={p.stock<=10?'stock-low':'stock-ok'}>{p.stock}개</span></td><td><div className="row-actions"><button onClick={()=>edit(p)}>수정</button><button className="danger" onClick={()=>onDelete(p.id)}>삭제</button></div></td></tr>)}</tbody></table>{!products.length&&<div className="empty-state"><strong>등록된 상품이 없습니다</strong></div>}</div></section></div>
+function Products({products,onAdd,onUpdate,onDelete,onNotify}){
+  const [form,setForm]=useState(blankProduct)
+  const [editing,setEditing]=useState(null)
+  const [query,setQuery]=useState('')
+  const [categoryFilter,setCategoryFilter]=useState('')
+  const [sortBy,setSortBy]=useState('profit-desc')
+  const categories=[...new Set(products.map(product=>product.category))].sort((a,b)=>a.localeCompare(b,'ko'))
+
+  const filteredProducts=useMemo(()=>{
+    const search=query.trim().toLocaleLowerCase('ko-KR')
+    const visible=products.filter(product=>{
+      const matchesName=product.name.toLocaleLowerCase('ko-KR').includes(search)
+      const matchesCategory=!categoryFilter||product.category===categoryFilter
+      return matchesName&&matchesCategory
+    })
+    const comparators={
+      'profit-desc':(a,b)=>profit(b)-profit(a),
+      'profit-asc':(a,b)=>profit(a)-profit(b),
+      'price-desc':(a,b)=>b.price-a.price,
+      'price-asc':(a,b)=>a.price-b.price,
+    }
+    return visible.sort(comparators[sortBy]??((a,b)=>a.name.localeCompare(b.name,'ko')))
+  },[products,query,categoryFilter,sortBy])
+
+  const submit=e=>{
+    e.preventDefault()
+    if(!form.name.trim())return onNotify('상품명을 입력해주세요.','error')
+    if(!form.category)return onNotify('상품 카테고리를 선택해주세요.','error')
+
+    const numericFields=['cost','price','shipping','fee','stock']
+    if(numericFields.some(field=>form[field]===''||!Number.isFinite(Number(form[field]))||Number(form[field])<0)){
+      return onNotify('원가, 판매 가격, 배송비, 수수료, 재고를 올바르게 입력해주세요.','error')
+    }
+    if(Number(form.price)<=0)return onNotify('판매 가격은 0보다 큰 금액을 입력해주세요.','error')
+    if(!Number.isInteger(Number(form.stock)))return onNotify('재고 수량은 정수로 입력해주세요.','error')
+
+    const product={
+      ...form,
+      name:form.name.trim(),
+      cost:Number(form.cost),
+      price:Number(form.price),
+      shipping:Number(form.shipping),
+      fee:Number(form.fee),
+      stock:Number(form.stock),
+    }
+    if(editing){
+      onUpdate({...product,id:editing.id})
+      setEditing(null)
+    }else{
+      onAdd(product)
+    }
+    setForm(blankProduct())
+  }
+
+  const edit=product=>{
+    setEditing(product)
+    setForm({...product})
+  }
+
+  const cancelEdit=()=>{
+    setEditing(null)
+    setForm(blankProduct())
+  }
+
+  return <div className="workspace-grid">
+    <section className="panel product-form-panel">
+      <PanelHeader
+        title={editing?'상품 정보 수정':'새 상품 등록'}
+        subtitle={editing?'선택한 상품의 정보를 변경합니다.':'상품과 판매 비용, 재고를 함께 등록합니다.'}
+      />
+      <form className="product-form" onSubmit={submit} noValidate>
+        <label className="field full">
+          <span>상품명 <em>필수</em></span>
+          <input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="예: 데일리 니트"/>
+        </label>
+        <label className="field full">
+          <span>카테고리 <em>필수</em></span>
+          <select required value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>
+            <option value="">카테고리 선택</option>
+            {form.category&&!productCategories.includes(form.category)&&<option value={form.category}>{form.category}</option>}
+            {productCategories.map(item=><option key={item} value={item}>{item}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span>상품 원가 <em>필수</em></span>
+          <input required type="number" min="0" step="1" value={form.cost} onChange={e=>setForm({...form,cost:e.target.value})} placeholder="0"/>
+        </label>
+        <label className="field">
+          <span>판매 가격 <em>필수</em></span>
+          <input required type="number" min="1" step="1" value={form.price} onChange={e=>setForm({...form,price:e.target.value})} placeholder="0"/>
+        </label>
+        <label className="field">
+          <span>배송비 <em>필수</em></span>
+          <input required type="number" min="0" step="1" value={form.shipping} onChange={e=>setForm({...form,shipping:e.target.value})} placeholder="0"/>
+        </label>
+        <label className="field">
+          <span>판매 수수료 <em>필수</em></span>
+          <input required type="number" min="0" step="1" value={form.fee} onChange={e=>setForm({...form,fee:e.target.value})} placeholder="0"/>
+        </label>
+        <label className="field full">
+          <span>재고 수량 <em>필수</em></span>
+          <input required type="number" min="0" step="1" value={form.stock} onChange={e=>setForm({...form,stock:e.target.value})} placeholder="0"/>
+        </label>
+        <div className="form-actions full">
+          {editing&&<button type="button" className="secondary-button" onClick={cancelEdit}>취소</button>}
+          <button className="primary-button" type="submit">{editing?'상품 수정하기':'상품 등록하기'}</button>
+        </div>
+      </form>
+    </section>
+
+    <section className="panel product-list-panel">
+      <PanelHeader title="등록 상품" subtitle={`총 ${products.length}개 · 검색 결과 ${filteredProducts.length}개`}/>
+      <div className="product-toolbar">
+        <label className="product-search">
+          <span className="search-icon" aria-hidden="true">⌕</span>
+          <input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="상품명 검색" aria-label="상품명 검색"/>
+        </label>
+        <label className="product-filter">
+          <span className="visually-hidden">카테고리 필터</span>
+          <select value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)} aria-label="카테고리 필터">
+            <option value="">전체 카테고리</option>
+            {categories.map(item=><option key={item} value={item}>{item}</option>)}
+          </select>
+        </label>
+        <label className="product-sort">
+          <span className="visually-hidden">상품 정렬</span>
+          <select value={sortBy} onChange={e=>setSortBy(e.target.value)} aria-label="상품 정렬">
+            <option value="profit-desc">순이익 높은순</option>
+            <option value="profit-asc">순이익 낮은순</option>
+            <option value="price-desc">판매가 높은순</option>
+            <option value="price-asc">판매가 낮은순</option>
+            <option value="name">상품명순</option>
+          </select>
+        </label>
+      </div>
+      {filteredProducts.length
+        ? <div className="table-wrap product-table-wrap">
+          <table className="product-list-table">
+            <thead><tr><th>상품명</th><th>원가</th><th>판매 가격</th><th>예상 순이익</th><th>수익률</th><th>재고</th><th><span className="visually-hidden">관리</span></th></tr></thead>
+            <tbody>{filteredProducts.map(product=><tr key={product.id}>
+              <td><div className="table-product"><span className="product-dot" style={{background:product.color}}>{product.name[0]}</span><div><strong>{product.name}</strong><small>{product.category}</small></div></div></td>
+              <td>{money(product.cost)}</td>
+              <td>{money(product.price)}</td>
+              <td className={profit(product)>=0?'profit-value':'loss-value'}>{money(profit(product))}</td>
+              <td>{margin(product).toFixed(1)}%</td>
+              <td><span className={product.stock<=10?'stock-low':'stock-ok'}>{product.stock}개</span></td>
+              <td><div className="row-actions"><button type="button" onClick={()=>edit(product)}>수정</button><button type="button" className="danger" onClick={()=>onDelete(product.id)}>삭제</button></div></td>
+            </tr>)}</tbody>
+          </table>
+          <p className="table-scroll-hint">표를 좌우로 밀어 모든 상품 정보를 확인할 수 있습니다.</p>
+        </div>
+        : products.length
+          ? <EmptyState title="검색 결과가 없습니다" description="검색어나 카테고리 필터를 변경해보세요." actionLabel="필터 초기화" onAction={()=>{setQuery('');setCategoryFilter('')}}/>
+          : <EmptyState title="등록된 상품이 없습니다" description="왼쪽에서 첫 상품을 등록하면 이곳에 표시됩니다."/>}
+    </section>
+  </div>
 }
 
 function Sales({sales,products,map,onAdd,onDelete,onExport}){
