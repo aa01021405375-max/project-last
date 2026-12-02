@@ -3,8 +3,21 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Responsive
 import { feeAtPrice, margin, priceForTargetMargin, profit } from './finance.js'
 import { applySaleInventory } from './inventory.js'
 import { compressProductImage, normalizeProductImage } from './product-image.js'
+import dailyEcoBagPhoto from './assets/products/daily-eco-bag.jpg'
+import ceramicMugPhoto from './assets/products/ceramic-mug.jpg'
+import wirelessKeyboardPhoto from './assets/products/wireless-keyboard.jpg'
+import linenShirtPhoto from './assets/products/linen-shirt.jpg'
 
 const productCategories = ['패션', '리빙', '테크', '뷰티', '기타']
+const referenceProductPhotos = {
+  '데일리 에코백': dailyEcoBagPhoto,
+  '세라믹 머그': ceramicMugPhoto,
+  '무선 키보드': wirelessKeyboardPhoto,
+  '린넨 셔츠': linenShirtPhoto,
+}
+const referenceProductPhoto = product => referenceProductPhotos[product.name] || ''
+const productPhoto = product => product.image || referenceProductPhoto(product)
+const productPhotoAlt = product => `${product.name}${product.image ? ' 사진' : ' 참고 이미지'}`
 const money = n => `${Math.round(n).toLocaleString('ko-KR')}원`
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback } }
 const dateString = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`
@@ -424,7 +437,7 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
       <article className="panel">
         <PanelHeader title="재고 현황" subtitle={`${lowStock}개 부족 · ${outOfStock}개 품절`} action={<button className="text-button" onClick={onProducts}>관리</button>}/>
         {products.length
-          ? <div className="stock-list">{stockProducts.map(product=><div className="stock-row" key={product.id}><span className="product-dot">{product.name[0]}</span><div><strong>{product.name}</strong><small>{product.category}</small></div><span className={product.stock===0?'stock-out':product.stock<=10?'stock-low':'stock-ok'}>{product.stock===0?'품절':`${product.stock}개`}</span></div>)}</div>
+          ? <div className="stock-list">{stockProducts.map(product=><div className="stock-row" key={product.id}>{productPhoto(product)?<img className="product-dot stock-product-image" src={productPhoto(product)} alt={productPhotoAlt(product)}/>:<span className="product-dot">{product.name[0]}</span>}<div><strong>{product.name}</strong><small>{product.category}</small></div><span className={product.stock===0?'stock-out':product.stock<=10?'stock-low':'stock-ok'}>{product.stock===0?'품절':`${product.stock}개`}</span></div>)}</div>
           : <EmptyState title="등록된 상품이 없습니다" description="상품을 추가하면 재고 현황을 관리할 수 있습니다." actionLabel="상품 등록" onAction={onProducts}/>}
       </article>
     </section>
@@ -471,6 +484,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
     &&Number.isFinite(feeRateValue)
     &&feeRateValue>=0
     &&feeRateValue<100
+  const previewImage=form.image||referenceProductPhotos[form.name]||''
   const previewProduct=previewReady?{
     cost:Number(form.cost),
     price:Number(form.price),
@@ -574,8 +588,8 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
         <div className="field full">
           <span>상품 사진 <small>(선택 · JPG, PNG, WebP · 최대 10MB)</small></span>
           <div className="product-image-control">
-            {form.image
-              ? <img className="product-image-preview" src={form.image} alt="상품 사진 미리보기"/>
+            {previewImage
+              ? <img className="product-image-preview" src={previewImage} alt={form.image?'상품 사진 미리보기':'참고용 스톡 이미지'}/>
               : <div className="product-image-placeholder" aria-hidden="true">사진</div>}
             <div className="product-image-actions">
               <label className="secondary-button image-select-button">
@@ -583,7 +597,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
                 <input type="file" accept="image/jpeg,image/png,image/webp" onChange={changeImage} disabled={imageLoading}/>
               </label>
               {form.image&&<button type="button" className="text-button image-remove-button" onClick={()=>setForm({...form,image:''})}>사진 삭제</button>}
-              <small>사진은 크기를 줄여 이 브라우저에만 저장됩니다.</small>
+              <small>{!form.image&&previewImage?'참고용 스톡 이미지이며 상품 데이터에는 저장되지 않습니다.':'업로드 사진은 압축 후 이 브라우저에만 저장됩니다.'}</small>
             </div>
           </div>
           {imageError&&<p className="form-warning" role="alert">{imageError}</p>}
@@ -649,12 +663,14 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
         ? <div className="table-wrap product-table-wrap">
           <table className="product-list-table">
             <thead><tr><th>상품명</th><th>원가</th><th>판매 가격</th><th>예상 순이익</th><th>수익률</th><th>누적 판매</th><th>현재 재고</th><th><span className="visually-hidden">관리</span></th></tr></thead>
-            <tbody>{filteredProducts.map(product=><tr key={product.id}>
+            <tbody>{filteredProducts.map(product=>{
+              const photo=productPhoto(product)
+              return <tr key={product.id}>
               <td><div className="table-product">
-                {product.image
-                  ? <img className="product-table-image" src={product.image} alt={`${product.name} 사진`}/>
+                {photo
+                  ? <img className="product-table-image" src={photo} alt={productPhotoAlt(product)}/>
                   : <span className="product-dot">{product.name[0]}</span>}
-                <div><strong>{product.name}</strong><small>{product.category}</small>{product.description&&<small className="product-description">{product.description}</small>}</div>
+                <div><strong>{product.name}</strong><small>{product.category}</small>{!product.image&&photo&&<small className="photo-source-label">참고용 스톡 이미지</small>}{product.description&&<small className="product-description">{product.description}</small>}</div>
               </div></td>
               <td>{money(product.cost)}</td>
               <td>{money(product.price)}</td>
@@ -669,7 +685,8 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
               <td>{(soldByProduct.get(product.id)??0).toLocaleString('ko-KR')}개</td>
               <td><span className={product.stock===0?'stock-out':product.stock<=10?'stock-low':'stock-ok'}>{product.stock===0?'품절 · 0개':`${product.stock}개`}</span></td>
               <td><div className="row-actions"><button type="button" onClick={()=>edit(product)}>수정</button><button type="button" className="danger" onClick={()=>onDelete(product.id)}>삭제</button></div></td>
-            </tr>)}</tbody>
+            </tr>
+            })}</tbody>
           </table>
           <p className="table-scroll-hint">표를 좌우로 밀어 모든 상품 정보를 확인할 수 있습니다.</p>
         </div>

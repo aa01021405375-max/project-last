@@ -27,6 +27,8 @@ npm run build
 
 모든 상품·판매 데이터는 현재 브라우저의 localStorage에 보관되며, 다른 브라우저나 기기와 자동 동기화되지 않습니다. 상품 사진은 용량을 줄여 저장되지만 브라우저 저장 공간을 공유하므로 필요한 사진만 등록하는 것을 권장합니다.
 
+데일리 에코백·세라믹 머그·무선 키보드·린넨 셔츠에 연결된 Pexels 사진은 실제 상품과 다를 수 있는 참고용 스톡 이미지입니다. 이 이미지는 localStorage에 저장되지 않으며, 사용자가 업로드한 사진이 항상 우선 표시됩니다. Pexels 사진은 [Pexels 라이선스](https://www.pexels.com/license/)를 따릅니다.
+
 ## Netlify 배포
 
 - Build command: `npm run build`
