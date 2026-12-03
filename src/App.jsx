@@ -107,6 +107,7 @@ const readProducts = () => {
       fee,
       feeRate,
       stock,
+      minStock: Number.isInteger(product.minStock) && product.minStock >= 0 ? product.minStock : 10,
       color: typeof product.color === 'string' && /^#[\da-f]{6}$/i.test(product.color) ? product.color : '#6259d9',
     })
     return valid
@@ -144,8 +145,21 @@ const blankProduct = () => ({
   fee: '',
   feeRate: '0',
   stock: '',
+  minStock: '10',
   color: '#6259d9',
 })
+
+const groupedInput = value => String(value ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+
+function MoneyInput({value,onChange,...props}){
+  return <input
+    {...props}
+    type="text"
+    inputMode="numeric"
+    value={groupedInput(value)}
+    onChange={event=>onChange(event.target.value.replace(/[^\d]/g,''))}
+  />
+}
 
 export default function App(){
   const [view,setView]=useState('dashboard')
@@ -409,7 +423,7 @@ function PanelHeader({title,subtitle,action}){return <div className="panel-heade
 
 function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRangeValid,onProducts,onSales}){
   const netMargin=metrics.revenue?metrics.net/metrics.revenue*100:0
-  const lowStock=products.filter(product=>product.stock<=10).length
+  const lowStock=products.filter(product=>product.stock<=product.minStock).length
   const outOfStock=products.filter(product=>product.stock===0).length
   const cards=[
     ['전체 매출',money(metrics.revenue),'↗','green','조회 기간 기준'],
@@ -493,7 +507,7 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
       <article className="panel">
         <PanelHeader title="재고 현황" subtitle={`${lowStock}개 부족 · ${outOfStock}개 품절`} action={<button className="text-button" onClick={onProducts}>관리</button>}/>
         {products.length
-          ? <div className="stock-list">{stockProducts.map(product=><div className="stock-row" key={product.id}>{productPhoto(product)?<img className="product-dot stock-product-image" src={productPhoto(product)} alt={productPhotoAlt(product)}/>:<span className="product-dot">{product.name[0]}</span>}<div><strong>{product.name}</strong><small>{product.category}</small></div><span className={product.stock===0?'stock-out':product.stock<=10?'stock-low':'stock-ok'}>{product.stock===0?'품절':`${product.stock}개`}</span></div>)}</div>
+          ? <div className="stock-list">{stockProducts.map(product=><div className="stock-row" key={product.id}>{productPhoto(product)?<img className="product-dot stock-product-image" src={productPhoto(product)} alt={productPhotoAlt(product)}/>:<span className="product-dot">{product.name[0]}</span>}<div><strong>{product.name}</strong><small>{product.category} · 최소 {product.minStock}개</small></div><span className={product.stock===0?'stock-out':product.stock<=product.minStock?'stock-low':'stock-ok'}>{product.stock===0?'품절':`${product.stock}개`}</span></div>)}</div>
           : <EmptyState title="등록된 상품이 없습니다" description="상품을 추가하면 재고 현황을 관리할 수 있습니다." actionLabel="상품 등록" onAction={onProducts}/>}
       </article>
     </section>
@@ -510,6 +524,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
   const [query,setQuery]=useState('')
   const [categoryFilter,setCategoryFilter]=useState('')
   const [sortBy,setSortBy]=useState('profit-desc')
+  const [stockFilter,setStockFilter]=useState('')
   const [imageError,setImageError]=useState('')
   const [imageLoading,setImageLoading]=useState(false)
   const categories=[...new Set(products.map(product=>product.category))].sort((a,b)=>a.localeCompare(b,'ko'))
@@ -523,16 +538,21 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
     const visible=products.filter(product=>{
       const matchesName=product.name.toLocaleLowerCase('ko-KR').includes(search)
       const matchesCategory=!categoryFilter||product.category===categoryFilter
-      return matchesName&&matchesCategory
+      const matchesStock=!stockFilter
+        ||(stockFilter==='low'&&product.stock<=product.minStock)
+        ||(stockFilter==='out'&&product.stock===0)
+        ||(stockFilter==='high-profit'&&margin(product)>=30)
+      return matchesName&&matchesCategory&&matchesStock
     })
     const comparators={
       'profit-desc':(a,b)=>profit(b)-profit(a),
       'profit-asc':(a,b)=>profit(a)-profit(b),
+      'margin-desc':(a,b)=>margin(b)-margin(a),
       'price-desc':(a,b)=>b.price-a.price,
       'price-asc':(a,b)=>a.price-b.price,
     }
     return visible.sort(comparators[sortBy]??((a,b)=>a.name.localeCompare(b.name,'ko')))
-  },[products,query,categoryFilter,sortBy])
+  },[products,query,categoryFilter,stockFilter,sortBy])
   const maxProfitMagnitude=Math.max(0,...filteredProducts.map(product=>Math.abs(profit(product))))
   const feeRateValue=form.feeRate===''?0:Number(form.feeRate)
   const previewReady=['cost','price','shipping','fee'].every(field=>form[field]!==''&&Number.isFinite(Number(form[field]))&&Number(form[field])>=0)
@@ -554,7 +574,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
     if(!form.name.trim())return onNotify('상품명을 입력해주세요.','error')
     if(!form.category)return onNotify('상품 카테고리를 선택해주세요.','error')
 
-    const numericFields=['cost','price','shipping','fee','stock']
+    const numericFields=['cost','price','shipping','fee','stock','minStock']
     if(numericFields.some(field=>form[field]===''||!Number.isFinite(Number(form[field]))||Number(form[field])<0)){
       return onNotify('원가, 판매 가격, 배송비, 수수료, 재고를 올바르게 입력해주세요.','error')
     }
@@ -565,7 +585,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
       return onNotify('판매 수수료율은 0% 이상 100% 미만으로 입력해주세요.','error')
     }
     if(Number(form.price)<=0)return onNotify('판매 가격은 0보다 큰 금액을 입력해주세요.','error')
-    if(!Number.isInteger(Number(form.stock)))return onNotify('재고 수량은 정수로 입력해주세요.','error')
+    if(!Number.isInteger(Number(form.stock))||!Number.isInteger(Number(form.minStock)))return onNotify('재고와 최소 재고 수량은 정수로 입력해주세요.','error')
 
     const product={
       ...form,
@@ -577,6 +597,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
       fee:Number(form.fee),
       feeRate:feeRateValue,
       stock:Number(form.stock),
+      minStock:Number(form.minStock),
     }
     const saved=editing
       ?onUpdate({...product,id:editing.id})
@@ -591,7 +612,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
 
   const edit=product=>{
     setEditing(product)
-    setForm({...product,feeRate:String(product.feeRate??0)})
+    setForm({...product,feeRate:String(product.feeRate??0),minStock:String(product.minStock??10)})
     setImageError('')
   }
 
@@ -660,19 +681,19 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
         </div>
         <label className="field">
           <span>상품 원가 <em>필수</em></span>
-          <input required type="number" min="0" step="1" value={form.cost} onChange={e=>setForm({...form,cost:e.target.value})} placeholder="0"/>
+          <MoneyInput required min="0" value={form.cost} onChange={value=>setForm({...form,cost:value})} placeholder="0"/>
         </label>
         <label className="field">
           <span>판매 가격 <em>필수</em></span>
-          <input required type="number" min="1" step="1" value={form.price} onChange={e=>setForm({...form,price:e.target.value})} placeholder="0"/>
+          <MoneyInput required min="1" value={form.price} onChange={value=>setForm({...form,price:value})} placeholder="0"/>
         </label>
         <label className="field">
           <span>배송비 <em>필수</em></span>
-          <input required type="number" min="0" step="1" value={form.shipping} onChange={e=>setForm({...form,shipping:e.target.value})} placeholder="0"/>
+          <MoneyInput required min="0" value={form.shipping} onChange={value=>setForm({...form,shipping:value})} placeholder="0"/>
         </label>
         <label className="field">
           <span>고정 판매 수수료 <em>필수</em></span>
-          <input required type="number" min="0" step="1" value={form.fee} onChange={e=>setForm({...form,fee:e.target.value})} placeholder="0"/>
+          <MoneyInput required min="0" value={form.fee} onChange={value=>setForm({...form,fee:value})} placeholder="0"/>
         </label>
         <label className="field">
           <span>판매 수수료율 (미입력 시 0%)</span>
@@ -681,6 +702,10 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
         <label className="field full">
           <span>재고 수량 <em>필수</em></span>
           <input required type="number" min="0" step="1" value={form.stock} onChange={e=>setForm({...form,stock:e.target.value})} placeholder="0"/>
+        </label>
+        <label className="field full">
+          <span>최소 재고 수량 <em>필수</em></span>
+          <input required type="number" min="0" step="1" value={form.minStock} onChange={e=>setForm({...form,minStock:e.target.value})} placeholder="10"/>
         </label>
         {previewReady&&profit(previewProduct)<0&&<p className="form-warning full">{Number(form.cost)>Number(form.price)?'상품 원가가 판매 가격보다 높습니다.':'입력한 비용이 판매 가격 이상이어서 손실이 예상됩니다.'} 비용을 확인해주세요.</p>}
         <div className="form-actions full">
@@ -709,11 +734,22 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
           <select value={sortBy} onChange={e=>setSortBy(e.target.value)} aria-label="상품 정렬">
             <option value="profit-desc">순이익 높은순</option>
             <option value="profit-asc">순이익 낮은순</option>
+            <option value="margin-desc">수익률 높은순</option>
             <option value="price-desc">판매가 높은순</option>
             <option value="price-asc">판매가 낮은순</option>
             <option value="name">상품명순</option>
           </select>
         </label>
+        <label className="product-filter">
+          <span className="visually-hidden">재고 및 수익 필터</span>
+          <select value={stockFilter} onChange={e=>setStockFilter(e.target.value)} aria-label="재고 및 수익 필터">
+            <option value="">전체 상품</option>
+            <option value="low">최소 재고 이하</option>
+            <option value="out">품절 상품</option>
+            <option value="high-profit">수익률 30% 이상</option>
+          </select>
+        </label>
+        {(query||categoryFilter||stockFilter)&&<button type="button" className="text-button filter-reset" onClick={()=>{setQuery('');setCategoryFilter('');setStockFilter('')}}>검색·필터 초기화</button>}
       </div>
       {filteredProducts.length
         ? <div className="table-wrap product-table-wrap">
@@ -739,7 +775,7 @@ function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
               </td>
               <td><span className={`margin-badge ${profitStatus(product).kind}`}>{margin(product).toFixed(1)}%</span></td>
               <td>{(soldByProduct.get(product.id)??0).toLocaleString('ko-KR')}개</td>
-              <td><span className={product.stock===0?'stock-out':product.stock<=10?'stock-low':'stock-ok'}>{product.stock===0?'품절 · 0개':`${product.stock}개`}</span></td>
+              <td><span className={product.stock===0?'stock-out':product.stock<=product.minStock?'stock-low':'stock-ok'}>{product.stock===0?'품절 · 0개':`${product.stock}개`}</span></td>
               <td><div className="row-actions"><button type="button" onClick={()=>edit(product)}>수정</button><button type="button" className="danger" onClick={()=>onDelete(product.id)}>삭제</button></div></td>
             </tr>
             })}</tbody>
