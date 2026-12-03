@@ -38,11 +38,11 @@ const compactMoney = value => {
   return Math.round(amount).toLocaleString('ko-KR')
 }
 const productChartHeight=count=>Math.min(560,Math.max(300,count*42+70))
-const chartTick={fill:'#59685F',fontSize:12,fontWeight:500}
+const chartTick={fill:'#6F746B',fontSize:12,fontWeight:500}
 const chartTooltipProps={
-  contentStyle:{backgroundColor:'#FFFFFF',border:'1px solid #DCE4DE',borderRadius:10,boxShadow:'0 8px 24px rgb(22 36 27 / 12%)',fontSize:12},
-  labelStyle:{color:'#202A24',fontWeight:700,marginBottom:4},
-  itemStyle:{color:'#59685F',padding:'2px 0'},
+  contentStyle:{backgroundColor:'#FCFAF5',border:'1px solid #E5DECE',borderRadius:10,boxShadow:'0 8px 24px rgb(22 28 24 / 12%)',fontSize:12},
+  labelStyle:{color:'#2D332D',fontWeight:700,marginBottom:4},
+  itemStyle:{color:'#6F746B',padding:'2px 0'},
 }
 const storageReadErrors=new Set()
 const storageLabels={
@@ -136,7 +136,7 @@ const readProducts = () => {
       stock,
       minStock: Number.isInteger(product.minStock) && product.minStock >= 0 ? product.minStock : 10,
       createdAt: typeof product.createdAt === 'string' && Number.isFinite(Date.parse(product.createdAt)) ? product.createdAt : '',
-      color: typeof product.color === 'string' && /^#[\da-f]{6}$/i.test(product.color) ? product.color : '#6259d9',
+      color: typeof product.color === 'string' && /^#[\da-f]{6}$/i.test(product.color) ? product.color : '#A9854E',
     })
     return valid
   }, [])
@@ -237,7 +237,7 @@ const blankProduct = () => ({
   feeRate: '0',
   stock: '',
   minStock: '10',
-  color: '#6259d9',
+  color: '#A9854E',
 })
 
 const groupedInput = value => String(value ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')
@@ -635,14 +635,15 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,ma
           ? <div className="chart-body chart-body-monthly">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={monthly} margin={{top:10,right:4,left:0,bottom:4}}>
-                <CartesianGrid stroke="#E2E9E3" strokeDasharray="4 5" vertical={false}/>
+                <CartesianGrid stroke="#E5DECE" strokeDasharray="4 5" vertical={false}/>
                 <XAxis dataKey="month" axisLine={false} tickLine={false} tick={chartTick} tickMargin={10} minTickGap={18}/>
-                <YAxis yAxisId="revenue" domain={[0,'auto']} axisLine={false} tickLine={false} tick={{...chartTick,fill:'#39718F'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
-                <YAxis yAxisId="profit" orientation="right" axisLine={false} tickLine={false} tick={{...chartTick,fill:'#A76611'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
-                <Tooltip {...chartTooltipProps} cursor={{fill:'#EDF5EF'}} formatter={value=>money(Number(value))}/>
-                <Legend align="center" verticalAlign="top" height={34} iconType="circle" iconSize={9} wrapperStyle={{fontSize:12,color:'#59685F'}}/>
-                <Line yAxisId="revenue" type="monotone" dataKey="매출" name="매출" stroke="#39718F" strokeWidth={3} dot={{r:4,fill:'#39718F',stroke:'#FFFFFF',strokeWidth:2}} activeDot={{r:6,fill:'#39718F',stroke:'#FFFFFF',strokeWidth:2}}/>
-                <Line yAxisId="profit" type="monotone" dataKey="순이익" name="예상 순이익" stroke="#B7791F" strokeWidth={3} dot={{r:4,fill:'#B7791F',stroke:'#FFFFFF',strokeWidth:2}} activeDot={{r:6,fill:'#B7791F',stroke:'#FFFFFF',strokeWidth:2}}/>
+                <CartesianGrid stroke="#E5DECE" strokeDasharray="4 5" vertical={false}/>
+                <YAxis yAxisId="revenue" domain={[0,'auto']} axisLine={false} tickLine={false} tick={{...chartTick,fill:'#28775D'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
+                <YAxis yAxisId="profit" orientation="right" axisLine={false} tickLine={false} tick={{...chartTick,fill:'#896B3D'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
+                <Tooltip {...chartTooltipProps} cursor={{fill:'#F1EBDD'}} formatter={value=>money(Number(value))}/>
+                <Legend align="center" verticalAlign="top" height={34} iconType="circle" iconSize={9} wrapperStyle={{fontSize:12,color:'#6F746B'}}/>
+                <Line yAxisId="revenue" type="monotone" dataKey="매출" name="매출" stroke="#28775D" strokeWidth={3} dot={{r:4,fill:'#28775D',stroke:'#FCFAF5',strokeWidth:2}} activeDot={{r:6,fill:'#28775D',stroke:'#FCFAF5',strokeWidth:2}}/>
+                <Line yAxisId="profit" type="monotone" dataKey="순이익" name="예상 순이익" stroke="#A9854E" strokeWidth={3} dot={{r:4,fill:'#A9854E',stroke:'#FCFAF5',strokeWidth:2}} activeDot={{r:6,fill:'#A9854E',stroke:'#FCFAF5',strokeWidth:2}}/>
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -654,12 +655,12 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,ma
           ? <div className="chart-body chart-body-products" style={{height:productChartHeight(quantityChart.length)}}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={quantityChart} layout="vertical" margin={{top:6,right:54,left:4,bottom:8}} barCategoryGap="24%">
-                <CartesianGrid stroke="#E2E9E3" strokeDasharray="4 5" horizontal={false}/>
-                <XAxis type="number" domain={[0,'dataMax']} allowDecimals={false} tickCount={5} tick={chartTick} axisLine={{stroke:'#C9D4CC'}} tickLine={false} tickMargin={8}/>
+                <CartesianGrid stroke="#E5DECE" strokeDasharray="4 5" horizontal={false}/>
+                <XAxis type="number" domain={[0,'dataMax']} allowDecimals={false} tickCount={5} tick={chartTick} axisLine={{stroke:'#D3C8B3'}} tickLine={false} tickMargin={8}/>
                 <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={chartTick} tickFormatter={name=>name.length>8?`${name.slice(0,7)}…`:name} interval={0} width={112}/>
-                <Tooltip {...chartTooltipProps} cursor={{fill:'#EDF5EF'}} formatter={value=>[`${Number(value).toLocaleString('ko-KR')}개`,'판매 수량']}/>
-                <Bar dataKey="판매량" name="판매 수량" fill="#39718F" radius={[0,8,8,0]} barSize={20} maxBarSize={24}>
-                  <LabelList dataKey="판매량" position="right" formatter={value=>`${Number(value).toLocaleString('ko-KR')}개`} fill="#43534A" fontSize={12} fontWeight={700}/>
+                <Tooltip {...chartTooltipProps} cursor={{fill:'#F1EBDD'}} formatter={value=>[`${Number(value).toLocaleString('ko-KR')}개`,'판매 수량']}/>
+                <Bar dataKey="판매량" name="판매 수량" fill="#A9854E" radius={[0,8,8,0]} barSize={20} maxBarSize={24}>
+                  <LabelList dataKey="판매량" position="right" formatter={value=>`${Number(value).toLocaleString('ko-KR')}개`} fill="#5C574E" fontSize={12} fontWeight={700}/>
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
@@ -674,13 +675,13 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,ma
           ? <div className="chart-body chart-body-products" style={{height:productChartHeight(productChart.length)}}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={productChart} layout="vertical" margin={{top:8,right:12,left:4,bottom:8}} barCategoryGap="24%">
-                <CartesianGrid stroke="#E2E9E3" strokeDasharray="4 5" horizontal={false}/>
-                <XAxis type="number" domain={([minimum,maximum])=>[Math.min(0,minimum),Math.max(0,maximum)]} tickFormatter={compactMoney} tickCount={5} tick={chartTick} axisLine={{stroke:'#C9D4CC'}} tickLine={false} tickMargin={8}/>
+                <CartesianGrid stroke="#E5DECE" strokeDasharray="4 5" horizontal={false}/>
+                <XAxis type="number" domain={([minimum,maximum])=>[Math.min(0,minimum),Math.max(0,maximum)]} tickFormatter={compactMoney} tickCount={5} tick={chartTick} axisLine={{stroke:'#D3C8B3'}} tickLine={false} tickMargin={8}/>
                 <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={chartTick} tickFormatter={name=>name.length>8?`${name.slice(0,7)}…`:name} interval={0} width={112}/>
-                <ReferenceLine x={0} stroke="#89958D" strokeWidth={1.5}/>
-                <Tooltip {...chartTooltipProps} cursor={{fill:'#EDF5EF'}} formatter={value=>[money(Number(value)),'예상 순이익']}/>
+                <ReferenceLine x={0} stroke="#9A917F" strokeWidth={1.5}/>
+                <Tooltip {...chartTooltipProps} cursor={{fill:'#F1EBDD'}} formatter={value=>[money(Number(value)),'예상 순이익']}/>
                 <Bar dataKey="순이익" name="예상 순이익" radius={[0,8,8,0]} barSize={20} maxBarSize={24}>
-                  {productChart.map((entry,index)=><Cell key={`${entry.name}-${index}`} fill={entry.순이익<0?'#BD3F3B':'#39718F'}/>)}
+                  {productChart.map((entry,index)=><Cell key={`${entry.name}-${index}`} fill={entry.순이익<0?'#BD514A':'#A9854E'}/>)}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
