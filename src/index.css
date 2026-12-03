@@ -1,30 +1,30 @@
 @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap');
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   font-family: "Noto Sans KR", "Pretendard", system-ui, sans-serif;
-  color: #f3f5f4;
-  background: #171c1a;
+  color: #36362f;
+  background: #f3f0e8;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  --ink: #f3f5f4;
-  --muted: #a5b1aa;
-  --subtle: #819088;
-  --line: #35413b;
-  --line-strong: #435149;
-  --surface: #242c28;
-  --surface-raised: #28322d;
-  --control: #1b231f;
-  --canvas: #171c1a;
-  --sidebar: #121715;
-  --primary: #20c997;
-  --primary-hover: #19b884;
-  --primary-soft: #1e3c31;
-  --positive: #20c997;
-  --positive-soft: #1e3c31;
-  --negative: #ef6461;
-  --negative-soft: #442725;
-  --shadow-card: 0 2px 8px rgb(0 0 0 / 14%), 0 12px 30px rgb(0 0 0 / 14%);
+  --ink: #36362f;
+  --muted: #767267;
+  --subtle: #918a7a;
+  --line: #e7e1d5;
+  --line-strong: #d7cebd;
+  --surface: #fffdf8;
+  --surface-raised: #f7f3e9;
+  --control: #fffefb;
+  --canvas: #f3f0e8;
+  --sidebar: #fbf9f3;
+  --primary: #b99a61;
+  --primary-hover: #a8864b;
+  --primary-soft: #efe7d6;
+  --positive: #287455;
+  --positive-soft: #e5efe8;
+  --negative: #b95c52;
+  --negative-soft: #f7e9e5;
+  --shadow-card: 0 8px 26px rgb(52 46 32 / 8%), 0 2px 6px rgb(52 46 32 / 4%);
   --radius-card: 14px;
 }
 
@@ -860,3 +860,205 @@ tbody tr:hover, .product-list-table tbody tr:hover td:first-child { background: 
   .calendar-selected-sales { padding: 11px 12px; }
   .popular-ranking { padding: 12px; }
 }
+
+.panel,
+.metric-card {
+  --ink: #30362f;
+  --muted: #706f65;
+  --subtle: #898779;
+  --line: #e8e1d3;
+  --line-strong: #d8cfbd;
+  --surface: #fbf8f0;
+  --surface-raised: #f4efe4;
+  --control: #fffdf8;
+  --positive: #177a57;
+  --positive-soft: #e4f0e8;
+  --negative: #bb554d;
+  --negative-soft: #f8e9e5;
+  border-color: var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.metric-card:hover { box-shadow: 0 12px 30px rgb(22 28 24 / 17%); }
+.panel-header { border-bottom-color: var(--line); }
+.panel-header h2,
+.ranking-row b,
+.metric-card > strong,
+.ranking-row strong,
+.stock-row strong,
+.table-product strong,
+.calculation-list b,
+.calculation-total span,
+.calculation-total b,
+.empty-state,
+.insight-grid strong,
+.goal-progress strong,
+.breakeven-result strong,
+.comparison-metric strong,
+.premium-hero h2,
+.premium-feature-grid strong,
+.premium-candidate-list span,
+.recent-list strong,
+.calendar-month-nav strong,
+.calendar-day-number,
+.calendar-sale-row > b,
+.popular-ranking h3,
+.stock-alert-group h3 {
+  color: var(--ink);
+}
+
+.metric-top,
+.field > span,
+.target-input > span,
+.panel-header p,
+.ranking-row small,
+.stock-row small,
+.table-product small,
+.calculation-list > div,
+.goal-progress > div:first-child,
+.goal-progress small,
+.insight-grid span,
+.insight-grid small,
+.comparison-metric span,
+.comparison-metric small,
+.premium-hero p,
+.premium-note,
+.premium-feature-grid p,
+.premium-candidate-list small,
+.recent-list small,
+.calendar-weekdays span,
+.calendar-day small,
+.calendar-no-sales,
+.stock-alert-empty {
+  color: var(--muted);
+}
+
+.field input,
+.field select,
+.field textarea,
+.target-input input,
+.product-search input,
+.product-toolbar select,
+.period-picker,
+.date-range-picker input,
+.row-actions button {
+  border-color: var(--line-strong);
+  background: var(--control);
+  color: var(--ink);
+}
+
+.field input:hover,
+.field select:hover,
+.field textarea:hover,
+.product-search input:focus,
+.product-toolbar select:focus,
+.field input:focus,
+.field select:focus,
+.field textarea:focus,
+.target-input input:focus {
+  border-color: var(--primary);
+  background: #fffdf8;
+}
+
+.field input::placeholder,
+.field textarea::placeholder,
+.product-search input::placeholder { color: #969184; }
+.period-picker select { color: var(--ink); }
+.period-picker span { color: var(--muted); }
+.primary-button { background: var(--primary); color: #fffdf8; }
+.primary-button:hover { background: var(--primary-hover); }
+.secondary-button { border-color: var(--line-strong); background: var(--surface-raised); color: var(--ink); }
+.secondary-button:hover { border-color: var(--primary); background: var(--primary-soft); color: #70562a; }
+.panel .insight-grid,
+.panel .comparison-grid,
+.panel .premium-feature-grid { background: var(--line); }
+.panel .insight-grid > div,
+.panel .comparison-metric,
+.panel .premium-feature-grid article { background: var(--surface); }
+.panel .insight-recommendations { color: #615e54; }
+.panel .breakeven-result,
+.panel .premium-candidate-list > div,
+.panel .target-compare div { border-color: var(--line); background: var(--surface-raised); }
+.panel .breakeven-result span,
+.panel .breakeven-result small { color: var(--muted); }
+.panel .premium-hero {
+  background: radial-gradient(circle at 90% 15%, rgb(185 154 97 / 16%), transparent 34%), var(--surface);
+}
+.panel .premium-status { border-color: var(--line-strong); color: var(--ink); }
+.panel .premium-eyebrow,
+.panel .goal-celebration { color: #8d7040; }
+.panel .premium-check { background: var(--primary-soft); color: #8d7040; }
+.panel .goal-track { background: #e7e0d2; }
+.panel .goal-track i { background: linear-gradient(90deg, #9d7d45, #d0b77f); }
+.panel .goal-progress strong,
+.panel .breakeven-result strong { color: #8d7040; }
+.panel .margin-result,
+.panel .target-result { border-color: var(--line); background: #f4efe4; }
+.panel .metric-icon.blue,
+.panel .metric-icon.orange { background: var(--primary-soft); color: #8d7040; }
+.panel .profit-mini-track,
+.panel .margin-track { background: #e5dfd3; }
+.panel th { background: #f1ece2; color: #706f65; }
+.panel td { color: var(--ink); }
+.panel th,
+.panel td,
+.panel .ranking-row,
+.panel .stock-row,
+.panel .recent-list > div { border-bottom-color: var(--line); }
+.panel tbody tr:hover,
+.panel .product-list-table tbody tr:hover td:first-child { background: #f4efe4; }
+.panel .product-list-table th:first-child,
+.panel .product-list-table td:first-child { background: var(--surface); }
+.panel .row-actions button:hover { border-color: var(--primary); background: var(--primary-soft); color: #70562a; }
+.panel .row-actions .danger:hover { border-color: #dfb5ac; background: #f8e9e5; color: #a23e38; }
+.panel .rank { background: #eee8dc; color: #706f65; }
+.panel .form-warning,
+.panel .target-error { background: var(--negative-soft); }
+.toast { border-color: #c9d9cc; background: #edf4ed; color: #315d46; }
+.toast-mark { background: #dcebdd; }
+.toast-error { border-color: #e4c4bd; background: #faeeeb; color: #9c4039; }
+.toast-error .toast-mark { background: #f3ddd7; }
+.panel .calendar-day { border-color: var(--line); background: var(--control); color: var(--ink); }
+.panel .calendar-day:hover,
+.panel .calendar-day.selected { border-color: var(--primary); background: var(--primary-soft); }
+.panel .calendar-day.has-sales { border-color: #c9b88f; }
+.panel .calendar-day strong,
+.panel .calendar-selected-heading > strong,
+.panel .popular-product-row > b { color: #8d7040; }
+.panel .popular-ranking,
+.panel .stock-alert-group { background: var(--surface); }
+.panel .popular-product-row,
+.panel .stock-alert-row,
+.panel .calendar-sale-row { border-bottom-color: var(--line); }
+body { color: var(--ink); background: var(--canvas); }
+.sidebar {
+  border-right-color: var(--line);
+  background: var(--sidebar);
+  --ink: #36362f;
+  --muted: #767267;
+  --subtle: #918a7a;
+  --line: #e7e1d5;
+  --line-strong: #d7cebd;
+  --primary: #a98a4f;
+  --primary-soft: #f1e9d8;
+}
+.sidebar.mobile-open { border-top-color: var(--line); background: var(--sidebar); }
+.logo-mark { background: linear-gradient(145deg, #c9b17d, #a98a4f); box-shadow: 0 5px 12px rgb(169 138 79 / 18%); }
+.logo-mark i { background: #fffaf0; }
+.nav-item { color: var(--muted); }
+.nav-item:hover { background: #f4efe4; color: var(--ink); }
+.nav-item.active, .nav-item.active:hover { background: var(--primary-soft); color: #806536; }
+.topbar { border-bottom-color: var(--line); background: rgb(255 253 248 / 92%); }
+.page-kicker { color: var(--muted); }
+.page-title h1 { color: #36362f; }
+.page-kicker span:first-child { color: #927541; }
+.primary-button { color: #403522; box-shadow: 0 4px 10px rgb(169 138 79 / 16%); }
+.primary-button:hover { box-shadow: 0 6px 14px rgb(169 138 79 / 23%); }
+.field input:focus,
+.field select:focus,
+.field textarea:focus,
+.target-input input:focus {
+  box-shadow: 0 0 0 3px rgb(169 138 79 / 16%);
+}
+.market-card { --ink: #36362f; --muted: #767267; --subtle: #918a7a; }
