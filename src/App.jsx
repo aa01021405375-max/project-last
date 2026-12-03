@@ -3,6 +3,8 @@ import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Line, LineChart,
 import { feeAtPrice, margin, priceForTargetMargin, profit } from './finance.js'
 import { applySaleInventory } from './inventory.js'
 import { analyzeInsights, calculateBreakEven, monthlyPerformance } from './insights.js'
+import { toCsv, validateBackup } from './backup.js'
+import { writeJsonEntries } from './storage.js'
 import { compressProductImage, normalizeProductImage } from './product-image.js'
 import dailyEcoBagPhoto from './assets/products/daily-eco-bag.jpg'
 import ceramicMugPhoto from './assets/products/ceramic-mug.jpg'
@@ -20,6 +22,14 @@ const referenceProductPhoto = product => referenceProductPhotos[product.name] ||
 const productPhoto = product => product.image || referenceProductPhoto(product)
 const productPhotoAlt = product => `${product.name}${product.image ? ' 사진' : ' 참고 이미지'}`
 const money = n => `${Math.round(n).toLocaleString('ko-KR')}원`
+const downloadFile = (name,content,type) => {
+  const url=URL.createObjectURL(new Blob([content],{type}))
+  const link=document.createElement('a')
+  link.href=url
+  link.download=name
+  link.click()
+  window.setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
 const compactMoney = value => {
   const amount=Number(value)
   const absoluteAmount=Math.abs(amount)
@@ -34,7 +44,11 @@ const chartTooltipProps={
   labelStyle:{color:'#202A24',fontWeight:700,marginBottom:4},
   itemStyle:{color:'#59685F',padding:'2px 0'},
 }
-const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback } }
+const storageReadErrors=new Set()
+const read = (key, fallback) => {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback }
+  catch { storageReadErrors.add(key); return fallback }
+}
 const dateString = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`
 const isValidDate = value => {
   if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false
@@ -109,6 +123,7 @@ const readProducts = () => {
       feeRate,
       stock,
       minStock: Number.isInteger(product.minStock) && product.minStock >= 0 ? product.minStock : 10,
+      createdAt: typeof product.createdAt === 'string' && Number.isFinite(Date.parse(product.createdAt)) ? product.createdAt : '',
       color: typeof product.color === 'string' && /^#[\da-f]{6}$/i.test(product.color) ? product.color : '#6259d9',
     })
     return valid
@@ -144,6 +159,37 @@ const readGoals = () => {
   }
 }
 
+const readInventoryHistory = () => {
+  const stored = read('sellerfit-inventory-history', [])
+  if (!Array.isArray(stored)) return []
+  return stored.filter(event =>
+    event
+    && typeof event === 'object'
+    && typeof event.id === 'string'
+    && typeof event.productId === 'string'
+    && typeof event.productName === 'string'
+    && typeof event.action === 'string'
+    && Number.isInteger(event.delta)
+    && typeof event.createdAt === 'string',
+  ).slice(-500)
+}
+
+const inventoryChanges = (before,after,action) => {
+  const beforeMap=new Map(before.map(product=>[product.id,product]))
+  const afterMap=new Map(after.map(product=>[product.id,product]))
+  const changes=[]
+  before.forEach(product=>{
+    if(!afterMap.has(product.id)&&product.stock>0)changes.push({productId:product.id,productName:product.name,delta:-product.stock})
+  })
+  after.forEach(product=>{
+    const previous=beforeMap.get(product.id)
+    const delta=product.stock-(previous?.stock??0)
+    if(delta)changes.push({productId:product.id,productName:product.name,delta})
+  })
+  const createdAt=new Date().toISOString()
+  return changes.map((change,index)=>({...change,id:`i${Date.now()}-${index}-${Math.random().toString(36).slice(2,7)}`,action,createdAt}))
+}
+
 const blankProduct = () => ({
   name: '',
   category: '',
@@ -174,16 +220,22 @@ function MoneyInput({value,onChange,...props}){
 export default function App(){
   const [view,setView]=useState('dashboard')
   const [mobileMenuOpen,setMobileMenuOpen]=useState(false)
+  const [productsInitialStockFilter,setProductsInitialStockFilter]=useState('')
   const [products,setProducts]=useState(readProducts)
   const [sales,setSales]=useState(readSales)
   const [goals,setGoals]=useState(readGoals)
+  const [inventoryHistory,setInventoryHistory]=useState(readInventoryHistory)
   const [dateRange,setDateRange]=useState(()=>({...monthRange(),mode:'this-month'}))
   const [toast,setToast]=useState('')
-  useEffect(()=>localStorage.setItem('sellerfit-sales',JSON.stringify(sales)),[sales])
+  useEffect(()=>{
+    if(storageReadErrors.size)notify(`일부 저장 데이터(${[...storageReadErrors].join(', ')})를 읽지 못해 기본값으로 표시합니다. 백업 파일이 있다면 복원해주세요.`,'error')
+  },[])
   useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(null),2500);return()=>clearTimeout(t)},[toast])
   const map=useMemo(()=>new Map(products.map(p=>[p.id,p])),[products])
   const currentMonth=dateString(new Date()).slice(0,7)
+  const previousMonth=monthRange(-1).start.slice(0,7)
   const monthPerformance=useMemo(()=>monthlyPerformance(sales,map,currentMonth),[sales,map,currentMonth])
+  const previousMonthPerformance=useMemo(()=>monthlyPerformance(sales,map,previousMonth),[sales,map,previousMonth])
   const insights=useMemo(()=>analyzeInsights(products,sales),[products,sales])
   const dateRangeValid=dateRange.mode==='all'||Boolean(dateRange.start&&dateRange.end&&dateRange.start<=dateRange.end)
   const periodSales=useMemo(()=>{
@@ -229,26 +281,42 @@ export default function App(){
   const productChart=useMemo(()=>productStats.map(({name,순이익})=>({name,순이익})).sort((a,b)=>b.순이익-a.순이익),[productStats])
 
   const notify=(message,type='success')=>setToast({message,type})
-  const persistProducts=nextProducts=>{
-    try{
-      localStorage.setItem('sellerfit-products',JSON.stringify(nextProducts))
-    }catch{
-      notify('상품 정보를 브라우저에 저장하지 못했습니다. 저장 공간을 확인해주세요.','error')
+  const persistData=(nextProducts,nextSales,nextGoals=goals,nextHistory=inventoryHistory)=>{
+    const next={
+      'sellerfit-products':nextProducts,
+      'sellerfit-sales':nextSales,
+      'sellerfit-goals':nextGoals,
+      'sellerfit-inventory-history':nextHistory.slice(-500),
+    }
+    const result=writeJsonEntries(localStorage,Object.entries(next))
+    if(!result.ok){
+      notify(result.rollbackFailed
+        ?'저장에 실패했고 기존 데이터를 복구하지 못했습니다. 브라우저 저장 공간을 확인하고 백업을 보관해주세요.'
+        :'데이터를 브라우저에 저장하지 못했습니다. 저장 공간을 확인해주세요.','error')
       return false
     }
-    const saveGoals=nextGoals=>{
-      try{
-        localStorage.setItem('sellerfit-goals',JSON.stringify(nextGoals))
-      }catch{
-        notify('판매 목표를 브라우저에 저장하지 못했습니다. 저장 공간을 확인해주세요.','error')
-        return false
-      }
-      setGoals(nextGoals)
-      notify('이번 달 판매 목표가 저장되었습니다.')
-      return true
-    }
     setProducts(nextProducts)
+    setSales(nextSales)
+    setGoals(nextGoals)
+    setInventoryHistory(nextHistory.slice(-500))
     return true
+  }
+  const persistProducts=(nextProducts,nextHistory=inventoryHistory)=>persistData(nextProducts,sales,goals,nextHistory)
+  const saveGoals=nextGoals=>{
+    if(!persistData(products,sales,nextGoals,inventoryHistory))return false
+    notify('이번 달 판매 목표가 저장되었습니다.')
+    return true
+  }
+  const restoreBackup=input=>{
+    try{
+      const restored=validateBackup(input,{products,sales,goals,inventoryHistory})
+      if(!persistData(restored.products,restored.sales,restored.goals,restored.inventoryHistory))return false
+      notify('백업 데이터를 복원했습니다.')
+      return true
+    }catch(error){
+      notify(error instanceof Error?error.message:'백업 파일을 확인해주세요.','error')
+      return false
+    }
   }
   const choosePeriod=mode=>{
     if(mode==='all'){setDateRange({mode,start:'',end:''});return}
@@ -256,21 +324,35 @@ export default function App(){
     setDateRange({...monthRange(mode==='last-month'?-1:0),mode})
   }
   const changeDateRange=(key,value)=>setDateRange(current=>({...current,mode:'custom',[key]:value}))
+  const showLowStock=()=>{
+    setProductsInitialStockFilter('low')
+    setView('products')
+  }
+  const showProducts=()=>{
+    setProductsInitialStockFilter('')
+    setView('products')
+  }
   const addProduct=p=>{
-    if(!persistProducts([...products,{...p,id:'p'+Date.now()}]))return false
+    const nextProducts=[...products,{...p,id:'p'+Date.now(),createdAt:new Date().toISOString()}]
+    const nextHistory=[...inventoryHistory,...inventoryChanges(products,nextProducts,'상품 등록')]
+    if(!persistProducts(nextProducts,nextHistory))return false
     notify('상품이 등록되었습니다')
     return true
   }
   const updateProduct=p=>{
-    if(!persistProducts(products.map(item=>item.id===p.id?p:item)))return false
+    const nextProducts=products.map(item=>item.id===p.id?p:item)
+    const nextHistory=[...inventoryHistory,...inventoryChanges(products,nextProducts,'상품 정보 수정')]
+    if(!persistProducts(nextProducts,nextHistory))return false
     notify('상품 정보가 수정되었습니다')
     return true
   }
   const deleteProduct=id=>{
     const product=products.find(item=>item.id===id)
     if(!product||!window.confirm(`"${product.name}" 상품과 연결된 판매 기록도 함께 삭제할까요?`))return
-    if(!persistProducts(products.filter(item=>item.id!==id)))return
-    setSales(v=>v.filter(sale=>sale.productId!==id))
+    const nextProducts=products.filter(item=>item.id!==id)
+    const nextSales=sales.filter(sale=>sale.productId!==id)
+    const nextHistory=[...inventoryHistory,...inventoryChanges(products,nextProducts,'상품 삭제')]
+    if(!persistData(nextProducts,nextSales,goals,nextHistory))return
     notify('상품이 삭제되었습니다')
   }
   const inventoryFailure=result=>{
@@ -285,8 +367,9 @@ export default function App(){
     if(!isValidDate(s.date)){notify('판매 날짜를 확인해주세요.','error');return false}
     const result=applySaleInventory(products,null,s)
     if(!result.ok){inventoryFailure(result);return false}
-    if(!persistProducts(result.products))return false
-    setSales(current=>[...current,{...s,id:'s'+Date.now(),...snapshotSaleCosts(product)}])
+    const nextSales=[...sales,{...s,id:'s'+Date.now(),...snapshotSaleCosts(product)}]
+    const nextHistory=[...inventoryHistory,...inventoryChanges(products,result.products,'판매 기록 등록')]
+    if(!persistData(result.products,nextSales,goals,nextHistory))return false
     notify('판매 기록이 등록되었습니다')
     return true
   }
@@ -303,8 +386,9 @@ export default function App(){
     const costs=previous.productId===s.productId&&previousProduct
       ?snapshotSaleValues(saleValues(previous,previousProduct))
       :snapshotSaleCosts(product)
-    if(!persistProducts(result.products))return false
-    setSales(current=>current.map(sale=>sale.id===s.id?{...s,...costs}:sale))
+    const nextSales=sales.map(sale=>sale.id===s.id?{...s,...costs}:sale)
+    const nextHistory=[...inventoryHistory,...inventoryChanges(products,result.products,'판매 기록 수정')]
+    if(!persistData(result.products,nextSales,goals,nextHistory))return false
     notify('판매 기록이 수정되었습니다')
     return true
   }
@@ -313,8 +397,9 @@ export default function App(){
     if(!previous){notify('삭제할 판매 기록을 찾을 수 없습니다.','error');return false}
     const result=applySaleInventory(products,previous,null)
     if(!result.ok){inventoryFailure(result);return false}
-    if(!persistProducts(result.products))return false
-    setSales(current=>current.filter(sale=>sale.id!==s.id))
+    const nextSales=sales.filter(sale=>sale.id!==s.id)
+    const nextHistory=[...inventoryHistory,...inventoryChanges(products,result.products,'판매 기록 삭제')]
+    if(!persistData(result.products,nextSales,goals,nextHistory))return false
     notify('판매 기록이 삭제되었습니다')
     return true
   }
@@ -323,22 +408,17 @@ export default function App(){
       const product=map.get(sale.productId)
       return product?[sale.date,product.name,sale.quantity,saleValues(sale,product).price*sale.quantity,saleProfit(sale,product)*sale.quantity]:[]
     })]
-    const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(row=>row.join(',')).join('\n')],{type:'text/csv;charset=utf-8'}))
-    const link=document.createElement('a')
-    link.href=url
-    link.download='sellerfit-sales.csv'
-    link.click()
-    URL.revokeObjectURL(url)
+    downloadFile('sellerfit-sales.csv',toCsv(rows),'text/csv;charset=utf-8')
   }
 
   const nav=[
-    ['dashboard','dashboard','대시보드'],['products','products','상품 관리'],['sales','sales','판매 기록'],['calculator','calculator','수익 계산기'],
+    ['dashboard','dashboard','대시보드'],['products','products','상품 관리'],['sales','sales','판매 기록'],['calculator','calculator','수익 계산기'],['data','data','데이터 백업'],
   ]
   return <div className="app-shell">
     <aside className={`sidebar${mobileMenuOpen?' mobile-open':''}`}>
-      <button className="logo" onClick={()=>setView('dashboard')} aria-label="SELLERFIT 대시보드로 이동"><span className="logo-mark"><i/><i/><i/></span><span>SELLERFIT</span></button>
+      <button className="logo" onClick={()=>{setProductsInitialStockFilter('');setView('dashboard')}} aria-label="SELLERFIT 대시보드로 이동"><span className="logo-mark"><i/><i/><i/></span><span>SELLERFIT</span></button>
       <p className="nav-caption">WORKSPACE</p>
-      <nav id="primary-navigation" className="side-nav" aria-label="주요 메뉴">{nav.map(([id,icon,label])=><button key={id} className={'nav-item '+(view===id?'active':'')} aria-label={label} aria-current={view===id?'page':undefined} onClick={()=>{setView(id);setMobileMenuOpen(false)}}><NavIcon name={icon}/><span>{label}</span></button>)}</nav>
+      <nav id="primary-navigation" className="side-nav" aria-label="주요 메뉴">{nav.map(([id,icon,label])=><button key={id} className={'nav-item '+(view===id?'active':'')} aria-label={label} aria-current={view===id?'page':undefined} onClick={()=>{setView(id);if(id==='products')setProductsInitialStockFilter('');setMobileMenuOpen(false)}}><NavIcon name={icon}/><span>{label}</span></button>)}</nav>
       <MarketToday/>
       <div className="sidebar-foot"><span className="avatar">고</span><div><strong>고서율</strong><small>판매자 계정</small></div><button className="profile-menu" aria-label="계정 메뉴">···</button></div>
     </aside>
@@ -365,12 +445,11 @@ export default function App(){
         </div>
       </header>
       {!dateRangeValid&&<p className="period-error" role="alert">시작일과 종료일을 확인해주세요. 시작일은 종료일보다 늦을 수 없습니다.</p>}
-      <div key={view} className="page-enter">
-        {view==='dashboard'&&<Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} quantityChart={quantityChart} products={products} dateRangeValid={dateRangeValid} insights={insights} goals={goals} monthPerformance={monthPerformance} onSaveGoals={saveGoals} onProducts={()=>setView('products')} onSales={()=>setView('sales')}/>}
-        {view==='products'&&<Products products={products} sales={sales} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/>}
-        {view==='sales'&&<Sales sales={periodSales} totalSales={sales.length} products={products} map={map} dateRangeValid={dateRangeValid} onAdd={addSale} onUpdate={updateSale} onDelete={deleteSale} onExport={exportCsv}/>}
-        {view==='calculator'&&<Calculator products={products}/>}
-      </div>
+      <div hidden={view!=='dashboard'} className={view==='dashboard'?'page-enter':''}><Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} quantityChart={quantityChart} products={products} sales={sales} map={map} dateRangeValid={dateRangeValid} insights={insights} goals={goals} monthPerformance={monthPerformance} previousMonthPerformance={previousMonthPerformance} onSaveGoals={saveGoals} onProducts={showProducts} onLowStock={showLowStock} onSales={()=>setView('sales')}/></div>
+      <div hidden={view!=='products'} className={view==='products'?'page-enter':''}><Products products={products} sales={sales} initialStockFilter={productsInitialStockFilter} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/></div>
+      <div hidden={view!=='sales'} className={view==='sales'?'page-enter':''}><Sales sales={periodSales} totalSales={sales.length} products={products} map={map} dateRangeValid={dateRangeValid} onAdd={addSale} onUpdate={updateSale} onDelete={deleteSale} onExport={exportCsv}/></div>
+      <div hidden={view!=='calculator'} className={view==='calculator'?'page-enter':''}><Calculator products={products}/></div>
+      <div hidden={view!=='data'} className={view==='data'?'page-enter':''}><DataManagement products={products} sales={sales} map={map} goals={goals} inventoryHistory={inventoryHistory} onRestore={restoreBackup} onNotify={notify}/></div>
     </main>
     {toast&&<div className={`toast toast-${toast.type}`} role={toast.type==='error'?'alert':'status'}><span className="toast-mark" aria-hidden="true">{toast.type==='error'?'!':'✓'}</span>{toast.message}</div>}
   </div>
@@ -382,6 +461,7 @@ function NavIcon({name}){
     products:<><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="m4 12 8 4 8-4M4 17l8 4 8-4"/></>,
     sales:<><path d="M5 17 10 12l3 3 6-7"/><path d="M14 8h5v5"/></>,
     calculator:<><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></>,
+    data:<><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></>,
   }
   return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
@@ -446,7 +526,7 @@ function MarketToday(){
 
 function PanelHeader({title,subtitle,action}){return <div className="panel-header"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>}
 
-function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRangeValid,insights,goals,monthPerformance,onSaveGoals,onProducts,onSales}){
+function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,map,dateRangeValid,insights,goals,monthPerformance,previousMonthPerformance,onSaveGoals,onProducts,onLowStock,onSales}){
   const netMargin=metrics.revenue?metrics.net/metrics.revenue*100:0
   const lowStock=products.filter(product=>product.stock<=product.minStock).length
   const outOfStock=products.filter(product=>product.stock===0).length
@@ -461,7 +541,17 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
     ['재고 부족 상품',`${lowStock}개`,'!','negative',`품절 ${outOfStock}개 포함`],
   ]
   const stockProducts=[...products].sort((a,b)=>a.stock-b.stock).slice(0,4)
+  const recentProducts=[...products].filter(product=>product.createdAt).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,4)
+  const recentSales=[...sales].sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id)).slice(0,4)
   return <div className="dashboard">
+    <section className="panel quick-actions-panel">
+      <PanelHeader title="빠른 작업" subtitle="자주 사용하는 기능으로 바로 이동"/>
+      <div className="quick-actions">
+        <button type="button" className="primary-button" onClick={onProducts}>＋ 상품 등록</button>
+        <button type="button" className="secondary-button" onClick={onSales}>＋ 판매 기록</button>
+        <button type="button" className="secondary-button" onClick={onLowStock}>재고 부족 확인</button>
+      </div>
+    </section>
     <section className="metric-grid">{cards.map(([label,value,icon,tone,detail])=><article className={`metric-card metric-${tone}`} key={label}><div className="metric-top"><span>{label}</span><span className={'metric-icon '+tone}>{icon}</span></div><strong>{value}</strong><small className={tone==='green'?'positive':''}>{detail}</small></article>)}</section>
     {!dateRangeValid&&<p className="dashboard-range-note">조회 기간이 올바르지 않아 통계를 표시할 수 없습니다.</p>}
     <section className="panel insight-panel">
@@ -477,6 +567,20 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
       <ul className="insight-recommendations">{insights.recommendations.length?insights.recommendations.map((item,index)=><li key={`${index}-${item}`}>{item}</li>):<li>현재 등록된 데이터에서 추가 권장 사항을 찾지 못했습니다.</li>}</ul>
     </section>
     <MonthlyGoalPanel goals={goals} performance={monthPerformance} onSave={onSaveGoals}/>
+    <MonthlyComparison current={monthPerformance} previous={previousMonthPerformance}/>
+    <section className="bottom-grid recent-work-grid">
+      <article className="panel">
+        <PanelHeader title="최근 등록 상품" subtitle="최근 추가한 상품" action={<button className="text-button" onClick={onProducts}>상품 관리</button>}/>
+        {recentProducts.length?<div className="recent-list">{recentProducts.map(product=><div key={product.id}><strong>{product.name}</strong><small>{new Date(product.createdAt).toLocaleDateString('ko-KR')}</small><b>{money(product.price)}</b></div>)}</div>:<EmptyState title="최근 등록 상품이 없습니다" description="상품을 새로 등록하면 이곳에 표시됩니다." actionLabel="상품 등록" onAction={onProducts}/>}
+      </article>
+      <article className="panel">
+        <PanelHeader title="최근 판매 기록" subtitle="최근 입력한 판매 내역" action={<button className="text-button" onClick={onSales}>전체 기록</button>}/>
+        {recentSales.length?<div className="recent-list">{recentSales.map(sale=>{
+          const product=map.get(sale.productId)
+          return product?<div key={sale.id}><strong>{product.name}</strong><small>{sale.date} · {sale.quantity}개</small><b>{money(saleProfit(sale,product)*sale.quantity)}</b></div>:null
+        })}</div>:<EmptyState title="판매 기록이 없습니다" description="첫 판매를 기록하면 매출과 수익을 분석할 수 있습니다." actionLabel="판매 기록 추가" onAction={onSales}/>}
+      </article>
+    </section>
     <section className="chart-grid">
       <article className="panel">
         <PanelHeader title="월별 매출 · 예상 순이익" subtitle="매출(왼쪽) · 순이익(오른쪽)"/>
@@ -543,12 +647,35 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
           : <EmptyState title="수익 데이터가 없습니다" description="판매 기록을 추가하면 수익 순위를 확인할 수 있습니다." actionLabel="판매 기록 추가" onAction={onSales}/>}
       </article>
       <article className="panel">
-        <PanelHeader title="재고 현황" subtitle={`${lowStock}개 부족 · ${outOfStock}개 품절`} action={<button className="text-button" onClick={onProducts}>관리</button>}/>
+        <PanelHeader title="재고 현황" subtitle={`${lowStock}개 부족 · ${outOfStock}개 품절`} action={<button className="text-button" onClick={onLowStock}>부족 상품 보기</button>}/>
         {products.length
           ? <div className="stock-list">{stockProducts.map(product=><div className="stock-row" key={product.id}>{productPhoto(product)?<img className="product-dot stock-product-image" src={productPhoto(product)} alt={productPhotoAlt(product)}/>:<span className="product-dot">{product.name[0]}</span>}<div><strong>{product.name}</strong><small>{product.category} · 최소 {product.minStock}개</small></div><span className={product.stock===0?'stock-out':product.stock<=product.minStock?'stock-low':'stock-ok'}>{product.stock===0?'품절':`${product.stock}개`}</span></div>)}</div>
           : <EmptyState title="등록된 상품이 없습니다" description="상품을 추가하면 재고 현황을 관리할 수 있습니다." actionLabel="상품 등록" onAction={onProducts}/>}
       </article>
     </section>
+  </div>
+}
+
+function MonthlyComparison({current,previous}){
+  return <section className="panel comparison-panel">
+    <PanelHeader title="이번 달 · 지난달 비교" subtitle="각 월의 판매일을 기준으로 집계한 금액과 수량"/>
+    <div className="comparison-grid">
+      <ComparisonMetric label="매출" current={current.revenue} previous={previous.revenue} format={money}/>
+      <ComparisonMetric label="예상 순이익" current={current.netProfit} previous={previous.netProfit} format={money}/>
+      <ComparisonMetric label="판매량" current={current.quantity} previous={previous.quantity} format={value=>`${value.toLocaleString('ko-KR')}개`}/>
+    </div>
+  </section>
+}
+
+function ComparisonMetric({label,current,previous,format}){
+  const difference=current-previous
+  const trend=difference>0?'up':difference<0?'down':'same'
+  const change=previous?`${difference>0?'+':''}${(difference/Math.abs(previous)*100).toFixed(1)}%`:current?'지난달 실적 없음':'변화 없음'
+  return <div className="comparison-metric">
+    <span>{label}</span>
+    <strong>{format(current)}</strong>
+    <small>지난달 {format(previous)}</small>
+    <b className={`comparison-${trend}`}>{change}</b>
   </div>
 }
 
@@ -593,15 +720,16 @@ function EmptyState({title,description,actionLabel,onAction}){
   return <div className="empty-state"><strong>{title}</strong><p>{description}</p>{actionLabel&&<button className="text-button" onClick={onAction}>{actionLabel} →</button>}</div>
 }
 
-function Products({products,sales,onAdd,onUpdate,onDelete,onNotify}){
+function Products({products,sales,initialStockFilter,onAdd,onUpdate,onDelete,onNotify}){
   const [form,setForm]=useState(blankProduct)
   const [editing,setEditing]=useState(null)
   const [query,setQuery]=useState('')
   const [categoryFilter,setCategoryFilter]=useState('')
   const [sortBy,setSortBy]=useState('profit-desc')
-  const [stockFilter,setStockFilter]=useState('')
+  const [stockFilter,setStockFilter]=useState(initialStockFilter)
   const [imageError,setImageError]=useState('')
   const [imageLoading,setImageLoading]=useState(false)
+  useEffect(()=>setStockFilter(initialStockFilter),[initialStockFilter])
   const categories=[...new Set(products.map(product=>product.category))].sort((a,b)=>a.localeCompare(b,'ko'))
   const soldByProduct=useMemo(()=>sales.reduce((totals,sale)=>{
     totals.set(sale.productId,(totals.get(sale.productId)??0)+sale.quantity)
@@ -956,6 +1084,9 @@ function Sales({sales,totalSales,products,map,dateRangeValid,onAdd,onUpdate,onDe
 function Calculator({products}){
   const [id,setId]=useState(products[0]?.id||''),[target,setTarget]=useState('35')
   const [fixedCost,setFixedCost]=useState('')
+  useEffect(()=>{
+    if(!products.some(product=>product.id===id))setId(products[0]?.id||'')
+  },[products,id])
   const p=products.find(x=>x.id===id)
   const targetNumber=Number(target)
   const validTarget=target!==''&&Number.isFinite(targetNumber)&&targetNumber>=0&&targetNumber<100
@@ -1031,6 +1162,89 @@ function Calculator({products}){
           :<p className="estimate-note">상품을 선택하고 초기 고정비를 입력하면 필요한 판매량을 계산합니다.</p>}
         <p className="estimate-note">고정비는 입력한 초기 비용, 변동비는 상품 원가·배송비·고정 및 비례 판매 수수료로 가정합니다. 실제 정산액이 아닌 등록된 비용을 기준으로 한 예상치입니다.</p>
       </div>
+    </section>
+  </div>
+}
+
+function DataManagement({products,sales,map,goals,inventoryHistory,onRestore,onNotify}){
+  const exportProducts=()=>{
+    const rows=[
+      ['상품 ID','상품명','카테고리','원가','판매 가격','배송비','고정 수수료','수수료율(%)','재고','최소 재고','예상 순이익','수익률(%)'],
+      ...products.map(product=>[
+        product.id,product.name,product.category,product.cost,product.price,product.shipping,product.fee,
+        product.feeRate??0,product.stock,product.minStock??10,profit(product),margin(product).toFixed(1),
+      ]),
+    ]
+    downloadFile('sellerfit-products.csv',toCsv(rows),'text/csv;charset=utf-8')
+  }
+  const exportSales=()=>{
+    const rows=[['판매 ID','날짜','상품명','수량','매출','예상 순이익'],...sales.flatMap(sale=>{
+      const product=map.get(sale.productId)
+      if(!product)return []
+      const values=saleValues(sale,product)
+      return [[sale.id,sale.date,product.name,sale.quantity,values.price*sale.quantity,saleProfit(sale,product)*sale.quantity]]
+    })]
+    downloadFile('sellerfit-sales.csv',toCsv(rows),'text/csv;charset=utf-8')
+  }
+  const exportJson=(kind)=>{
+    const payload=kind==='products'
+      ?{schemaVersion:1,kind,products}
+      :kind==='sales'
+        ?{schemaVersion:1,kind,sales}
+        :{schemaVersion:1,kind:'all',products,sales,goals,inventoryHistory}
+    downloadFile(`sellerfit-${kind}-backup.json`,JSON.stringify(payload,null,2),'application/json;charset=utf-8')
+  }
+  const importJson=async event=>{
+    const input=event.currentTarget
+    const file=input.files?.[0]
+    if(!file)return
+    if(!window.confirm('복원하면 선택한 백업 종류의 현재 데이터가 덮어써집니다. 먼저 기존 데이터를 백업했는지 확인해주세요.')){
+      input.value=''
+      return
+    }
+    try{
+      const payload=JSON.parse(await file.text())
+      onRestore(payload)
+    }catch(error){
+      onNotify(error instanceof Error?`백업 파일을 읽지 못했습니다: ${error.message}`:'백업 파일을 읽지 못했습니다.','error')
+    }finally{
+      input.value=''
+    }
+  }
+  const recentHistory=[...inventoryHistory].reverse().slice(0,12)
+  return <div className="data-management">
+    <section className="panel data-panel">
+      <PanelHeader title="CSV 내보내기" subtitle="스프레드시트에서 열 수 있는 UTF-8 CSV 파일로 다운로드합니다."/>
+      <div className="data-actions">
+        <button type="button" className="secondary-button" onClick={exportProducts}>상품 목록 CSV 다운로드</button>
+        <button type="button" className="secondary-button" onClick={exportSales}>전체 판매 기록 CSV 다운로드</button>
+      </div>
+    </section>
+    <section className="panel data-panel">
+      <PanelHeader title="JSON 백업 및 복원" subtitle="백업은 이 기기의 브라우저에서 생성되며 외부 서버로 전송되지 않습니다."/>
+      <div className="data-actions">
+        <button type="button" className="secondary-button" onClick={()=>exportJson('products')}>상품 JSON 백업</button>
+        <button type="button" className="secondary-button" onClick={()=>exportJson('sales')}>판매 JSON 백업</button>
+        <button type="button" className="primary-button" onClick={()=>exportJson('all')}>전체 데이터 백업</button>
+        <label className="secondary-button data-import-button">백업 파일 불러오기<input type="file" accept="application/json,.json" onChange={importJson}/></label>
+      </div>
+      <p className="estimate-note">복원 전 확인창이 표시되며, 잘못된 형식·금액·날짜·상품 연결이 있는 파일은 적용하지 않습니다.</p>
+    </section>
+    <section className="panel data-panel inventory-history-panel">
+      <PanelHeader title="최근 재고 변경" subtitle={`최근 ${recentHistory.length}건 · 최대 500건 보관`}/>
+      {recentHistory.length
+        ?<div className="table-wrap">
+          <table className="history-table">
+            <thead><tr><th>변경 시각</th><th>상품</th><th>작업</th><th>변경 수량</th></tr></thead>
+            <tbody>{recentHistory.map(event=><tr key={event.id}>
+              <td>{new Date(event.createdAt).toLocaleString('ko-KR')}</td>
+              <td>{event.productName}</td>
+              <td>{event.action}</td>
+              <td className={event.delta<0?'loss-value':'profit-value'}>{event.delta>0?'+':''}{event.delta}개</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        :<EmptyState title="재고 변경 내역이 없습니다" description="상품을 등록하거나 판매 기록을 추가하면 변경 내역이 저장됩니다."/>}
     </section>
   </div>
 }
