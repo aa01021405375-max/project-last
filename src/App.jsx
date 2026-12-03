@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { feeAtPrice, margin, priceForTargetMargin, profit } from './finance.js'
 import { applySaleInventory } from './inventory.js'
+import { analyzeInsights, calculateBreakEven, monthlyPerformance } from './insights.js'
 import { compressProductImage, normalizeProductImage } from './product-image.js'
 import dailyEcoBagPhoto from './assets/products/daily-eco-bag.jpg'
 import ceramicMugPhoto from './assets/products/ceramic-mug.jpg'
@@ -134,6 +135,15 @@ const readSales = () => {
   }))
 }
 
+const readGoals = () => {
+  const stored = read('sellerfit-goals', {})
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return { revenue: 0, netProfit: 0 }
+  return {
+    revenue: Number.isSafeInteger(stored.revenue) && stored.revenue >= 0 ? stored.revenue : 0,
+    netProfit: Number.isSafeInteger(stored.netProfit) && stored.netProfit >= 0 ? stored.netProfit : 0,
+  }
+}
+
 const blankProduct = () => ({
   name: '',
   category: '',
@@ -166,11 +176,15 @@ export default function App(){
   const [mobileMenuOpen,setMobileMenuOpen]=useState(false)
   const [products,setProducts]=useState(readProducts)
   const [sales,setSales]=useState(readSales)
+  const [goals,setGoals]=useState(readGoals)
   const [dateRange,setDateRange]=useState(()=>({...monthRange(),mode:'this-month'}))
   const [toast,setToast]=useState('')
   useEffect(()=>localStorage.setItem('sellerfit-sales',JSON.stringify(sales)),[sales])
   useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(null),2500);return()=>clearTimeout(t)},[toast])
   const map=useMemo(()=>new Map(products.map(p=>[p.id,p])),[products])
+  const currentMonth=dateString(new Date()).slice(0,7)
+  const monthPerformance=useMemo(()=>monthlyPerformance(sales,map,currentMonth),[sales,map,currentMonth])
+  const insights=useMemo(()=>analyzeInsights(products,sales),[products,sales])
   const dateRangeValid=dateRange.mode==='all'||Boolean(dateRange.start&&dateRange.end&&dateRange.start<=dateRange.end)
   const periodSales=useMemo(()=>{
     if(!dateRangeValid)return []
@@ -221,6 +235,17 @@ export default function App(){
     }catch{
       notify('상품 정보를 브라우저에 저장하지 못했습니다. 저장 공간을 확인해주세요.','error')
       return false
+    }
+    const saveGoals=nextGoals=>{
+      try{
+        localStorage.setItem('sellerfit-goals',JSON.stringify(nextGoals))
+      }catch{
+        notify('판매 목표를 브라우저에 저장하지 못했습니다. 저장 공간을 확인해주세요.','error')
+        return false
+      }
+      setGoals(nextGoals)
+      notify('이번 달 판매 목표가 저장되었습니다.')
+      return true
     }
     setProducts(nextProducts)
     return true
@@ -336,12 +361,12 @@ export default function App(){
             <span aria-hidden="true">~</span>
             <label><span>종료일</span><input type="date" value={dateRange.end} onChange={e=>changeDateRange('end',e.target.value)}/></label>
           </div>}
-          <button className="primary-button" onClick={()=>setView(view==='products'?'products':'sales')}><span>＋</span>{view==='sales'?'판매 기록 추가':'새 판매 기록'}</button>
+          <button className="primary-button" onClick={()=>setView('sales')}><span>＋</span>{view==='sales'?'판매 기록 추가':'새 판매 기록'}</button>
         </div>
       </header>
       {!dateRangeValid&&<p className="period-error" role="alert">시작일과 종료일을 확인해주세요. 시작일은 종료일보다 늦을 수 없습니다.</p>}
       <div key={view} className="page-enter">
-        {view==='dashboard'&&<Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} quantityChart={quantityChart} products={products} dateRangeValid={dateRangeValid} onProducts={()=>setView('products')} onSales={()=>setView('sales')}/>}
+        {view==='dashboard'&&<Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} quantityChart={quantityChart} products={products} dateRangeValid={dateRangeValid} insights={insights} goals={goals} monthPerformance={monthPerformance} onSaveGoals={saveGoals} onProducts={()=>setView('products')} onSales={()=>setView('sales')}/>}
         {view==='products'&&<Products products={products} sales={sales} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/>}
         {view==='sales'&&<Sales sales={periodSales} totalSales={sales.length} products={products} map={map} dateRangeValid={dateRangeValid} onAdd={addSale} onUpdate={updateSale} onDelete={deleteSale} onExport={exportCsv}/>}
         {view==='calculator'&&<Calculator products={products}/>}
@@ -421,7 +446,7 @@ function MarketToday(){
 
 function PanelHeader({title,subtitle,action}){return <div className="panel-header"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>}
 
-function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRangeValid,onProducts,onSales}){
+function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRangeValid,insights,goals,monthPerformance,onSaveGoals,onProducts,onSales}){
   const netMargin=metrics.revenue?metrics.net/metrics.revenue*100:0
   const lowStock=products.filter(product=>product.stock<=product.minStock).length
   const outOfStock=products.filter(product=>product.stock===0).length
@@ -439,6 +464,19 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
   return <div className="dashboard">
     <section className="metric-grid">{cards.map(([label,value,icon,tone,detail])=><article className={`metric-card metric-${tone}`} key={label}><div className="metric-top"><span>{label}</span><span className={'metric-icon '+tone}>{icon}</span></div><strong>{value}</strong><small className={tone==='green'?'positive':''}>{detail}</small></article>)}</section>
     {!dateRangeValid&&<p className="dashboard-range-note">조회 기간이 올바르지 않아 통계를 표시할 수 없습니다.</p>}
+    <section className="panel insight-panel">
+      <PanelHeader title="SELLERFIT INSIGHT" subtitle="저장된 상품·판매 기록을 바탕으로 계산한 규칙 기반 분석"/>
+      <div className="insight-grid">
+        <div><span>가장 많이 판매</span><strong>{insights.bestSeller?insights.bestSeller.product.name:'판매 데이터 부족'}</strong><small>{insights.bestSeller?`${insights.bestSeller.quantity.toLocaleString('ko-KR')}개 판매`:'판매 기록을 추가하면 확인할 수 있습니다.'}</small></div>
+        <div><span>판매 누적 예상 순이익 1위</span><strong>{insights.highestProfit?insights.highestProfit.product.name:'판매 데이터 부족'}</strong><small>{insights.highestProfit?money(insights.highestProfit.netProfit):'판매 기록을 추가하면 확인할 수 있습니다.'}</small></div>
+        <div><span>현재 입력 기준 수익률 1위</span><strong>{insights.highestMargin?insights.highestMargin.name:'상품 데이터 부족'}</strong><small>{insights.highestMargin?`${margin(insights.highestMargin).toFixed(1)}%`: '상품을 등록하면 비교할 수 있습니다.'}</small></div>
+        <div><span>수익성 점검</span><strong>{insights.lossProducts.length?`${insights.lossProducts.length}개 손실 예상`:insights.lowProfitProducts.length?`${insights.lowProfitProducts.length}개 저수익`: '손실·저수익 상품 없음'}</strong><small>{[...insights.lossProducts,...insights.lowProfitProducts].slice(0,2).map(product=>product.name).join(', ')||'현재 등록된 상품의 입력 비용 기준'}</small></div>
+        <div><span>재고 확인</span><strong>{insights.lowStock.length?`${insights.lowStock.length}개 재고 부족`: '부족 상품 없음'}</strong><small>{insights.lowStock.slice(0,2).map(product=>product.name).join(', ')||'최소 재고 기준'}</small></div>
+        <div><span>최근 판매량 변화</span><strong>{insights.increasing?`${insights.increasing.product.name} 증가`:insights.decreasing?`${insights.decreasing.product.name} 감소`:'비교 데이터 부족'}</strong><small>{insights.increasing?`직전 30일 ${insights.increasing.previous}개 → 최근 30일 ${insights.increasing.recent}개`:insights.decreasing?`직전 30일 ${insights.decreasing.previous}개 → 최근 30일 ${insights.decreasing.recent}개`:'서로 다른 30일 구간의 판매가 있어야 비교됩니다.'}</small></div>
+      </div>
+      <ul className="insight-recommendations">{insights.recommendations.length?insights.recommendations.map((item,index)=><li key={`${index}-${item}`}>{item}</li>):<li>현재 등록된 데이터에서 추가 권장 사항을 찾지 못했습니다.</li>}</ul>
+    </section>
+    <MonthlyGoalPanel goals={goals} performance={monthPerformance} onSave={onSaveGoals}/>
     <section className="chart-grid">
       <article className="panel">
         <PanelHeader title="월별 매출 · 예상 순이익" subtitle="매출(왼쪽) · 순이익(오른쪽)"/>
@@ -511,6 +549,43 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,dateRang
           : <EmptyState title="등록된 상품이 없습니다" description="상품을 추가하면 재고 현황을 관리할 수 있습니다." actionLabel="상품 등록" onAction={onProducts}/>}
       </article>
     </section>
+  </div>
+}
+
+function MonthlyGoalPanel({goals,performance,onSave}){
+  const [draft,setDraft]=useState(()=>({revenue:String(goals.revenue),netProfit:String(goals.netProfit)}))
+  useEffect(()=>setDraft({revenue:String(goals.revenue),netProfit:String(goals.netProfit)}),[goals])
+  const submit=event=>{
+    event.preventDefault()
+    const revenue=Number(draft.revenue)
+    const netProfit=Number(draft.netProfit)
+    if(!Number.isSafeInteger(revenue)||revenue<0||!Number.isSafeInteger(netProfit)||netProfit<0)return
+    onSave({revenue,netProfit})
+  }
+  const percent=(value,target)=>target>0?Math.min(100,Math.round(value/target*100)):0
+  const remaining=(value,target)=>Math.max(0,target-value)
+  return <section className="panel goals-panel">
+    <PanelHeader title="이번 달 판매 목표" subtitle="현재 달 기준 판매 기록과 목표 달성 현황"/>
+    <form className="goals-content" onSubmit={submit}>
+      <div className="goal-fields">
+        <label className="field"><span>월간 매출 목표</span><MoneyInput min="0" required value={draft.revenue} onChange={value=>setDraft(current=>({...current,revenue:value}))} placeholder="0"/></label>
+        <label className="field"><span>월간 순이익 목표</span><MoneyInput min="0" required value={draft.netProfit} onChange={value=>setDraft(current=>({...current,netProfit:value}))} placeholder="0"/></label>
+        <button className="primary-button" type="submit">목표 저장</button>
+      </div>
+      <GoalProgress label="매출" current={performance.revenue} target={goals.revenue} remaining={remaining(performance.revenue,goals.revenue)} progress={percent(performance.revenue,goals.revenue)}/>
+      <GoalProgress label="예상 순이익" current={performance.netProfit} target={goals.netProfit} remaining={remaining(performance.netProfit,goals.netProfit)} progress={percent(performance.netProfit,goals.netProfit)}/>
+      {(goals.revenue>0&&performance.revenue>=goals.revenue)||(goals.netProfit>0&&performance.netProfit>=goals.netProfit)
+        ?<p className="goal-celebration" role="status">목표를 달성했습니다. 이번 달 성과를 확인해보세요.</p>
+        :null}
+    </form>
+  </section>
+}
+
+function GoalProgress({label,current,target,remaining,progress}){
+  return <div className="goal-progress">
+    <div><span>{label}</span><strong>{target>0?`${progress}% 달성`:'목표 미설정'}</strong></div>
+    <div className="goal-track" role="progressbar" aria-label={`${label} 목표 달성률`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={progress}><i style={{width:`${progress}%`}}/></div>
+    <small>{money(current)} 달성{target>0?` · ${money(remaining)} 남음`:''}</small>
   </div>
 }
 
@@ -880,6 +955,7 @@ function Sales({sales,totalSales,products,map,dateRangeValid,onAdd,onUpdate,onDe
 
 function Calculator({products}){
   const [id,setId]=useState(products[0]?.id||''),[target,setTarget]=useState('35')
+  const [fixedCost,setFixedCost]=useState('')
   const p=products.find(x=>x.id===id)
   const targetNumber=Number(target)
   const validTarget=target!==''&&Number.isFinite(targetNumber)&&targetNumber>=0&&targetNumber<100
@@ -888,6 +964,9 @@ function Calculator({products}){
   const targetProfit=p&&targetPrice!==null?profit(p,targetPrice):0
   const priceGap=p&&targetPrice!==null?targetPrice-p.price:0
   const profitGap=targetProfit-currentProfit
+  const breakEven=fixedCost!==''&&Number.isSafeInteger(Number(fixedCost))&&Number(fixedCost)>=0
+    ?calculateBreakEven(p,Number(fixedCost))
+    :null
   return <div className="calculator-layout">
     <section className="panel calculator-panel">
       <PanelHeader title="상품 수익 계산" subtitle="판매 과정에서 입력한 비용을 반영한 예상 금액입니다."/>
@@ -937,6 +1016,21 @@ function Calculator({products}){
           : <p className="target-error" role="alert">{validTarget?'목표 수익률과 수수료율의 합이 100% 미만이어야 계산할 수 있습니다.':'목표 수익률을 0% 이상 100% 미만으로 입력해주세요.'}</p>}
         <p className="estimate-note">예상 수익은 실제 결제·정산 금액과 다를 수 있습니다.</p>
       </>:<EmptyState title="상품을 먼저 등록해주세요" description="상품을 등록하면 목표 판매가를 계산할 수 있습니다."/>}
+    </section>
+    <section className="panel breakeven-panel">
+      <PanelHeader title="손익분기점 계산" subtitle="초기 고정비를 회수하는 데 필요한 판매 수량"/>
+      <div className="breakeven-content">
+        <label className="field">
+          <span>회수할 초기 고정비</span>
+          <MoneyInput min="0" value={fixedCost} onChange={setFixedCost} placeholder="예: 500,000"/>
+        </label>
+        {p&&fixedCost!==''&&breakEven
+          ?breakEven.units===null
+            ?<p className="calculation-warning" role="alert">상품 1개당 예상 순이익이 0원 이하라 손익분기 판매량을 계산할 수 없습니다.</p>
+            :<div className="breakeven-result"><span>손익분기 판매 수량</span><strong>{breakEven.units.toLocaleString('ko-KR')}개</strong><small>상품 1개당 예상 순이익 {money(breakEven.contribution)} 기준</small></div>
+          :<p className="estimate-note">상품을 선택하고 초기 고정비를 입력하면 필요한 판매량을 계산합니다.</p>}
+        <p className="estimate-note">고정비는 입력한 초기 비용, 변동비는 상품 원가·배송비·고정 및 비례 판매 수수료로 가정합니다. 실제 정산액이 아닌 등록된 비용을 기준으로 한 예상치입니다.</p>
+      </div>
     </section>
   </div>
 }
