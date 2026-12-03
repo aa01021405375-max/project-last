@@ -6,6 +6,7 @@ import { analyzeInsights, calculateBreakEven, monthlyPerformance } from './insig
 import { toCsv, validateBackup } from './backup.js'
 import { writeJsonEntries } from './storage.js'
 import { compressProductImage, normalizeProductImage } from './product-image.js'
+import { buildMonthGrid, summarizeSalesByDate } from './sales-calendar.js'
 import dailyEcoBagPhoto from './assets/products/daily-eco-bag.jpg'
 import ceramicMugPhoto from './assets/products/ceramic-mug.jpg'
 import wirelessKeyboardPhoto from './assets/products/wireless-keyboard.jpg'
@@ -19,8 +20,13 @@ const referenceProductPhotos = {
   '린넨 셔츠': linenShirtPhoto,
 }
 const referenceProductPhoto = product => referenceProductPhotos[product.name] || ''
-const productPhoto = product => product.image || referenceProductPhoto(product)
-const productPhotoAlt = product => `${product.name}${product.image ? ' 사진' : ' 참고 이미지'}`
+const defaultProductPhoto = '/product-placeholder.svg'
+const productPhoto = product => product.image || referenceProductPhoto(product) || defaultProductPhoto
+const productPhotoAlt = product => product.image
+  ? `${product.name} 사진`
+  : referenceProductPhoto(product)
+    ? `${product.name} 참고 이미지`
+    : `${product.name} 기본 이미지`
 const money = n => `${Math.round(n).toLocaleString('ko-KR')}원`
 const downloadFile = (name,content,type) => {
   const url=URL.createObjectURL(new Blob([content],{type}))
@@ -38,11 +44,11 @@ const compactMoney = value => {
   return Math.round(amount).toLocaleString('ko-KR')
 }
 const productChartHeight=count=>Math.min(560,Math.max(300,count*42+70))
-const chartTick={fill:'#6F746B',fontSize:12,fontWeight:500}
+const chartTick={fill:'#A5B1AA',fontSize:12,fontWeight:500}
 const chartTooltipProps={
-  contentStyle:{backgroundColor:'#FCFAF5',border:'1px solid #E5DECE',borderRadius:10,boxShadow:'0 8px 24px rgb(22 28 24 / 12%)',fontSize:12},
-  labelStyle:{color:'#2D332D',fontWeight:700,marginBottom:4},
-  itemStyle:{color:'#6F746B',padding:'2px 0'},
+  contentStyle:{backgroundColor:'#242C28',border:'1px solid #35413B',borderRadius:10,boxShadow:'0 8px 24px rgb(0 0 0 / 24%)',fontSize:12},
+  labelStyle:{color:'#F3F5F4',fontWeight:700,marginBottom:4},
+  itemStyle:{color:'#A5B1AA',padding:'2px 0'},
 }
 const storageReadErrors=new Set()
 const storageLabels={
@@ -50,7 +56,9 @@ const storageLabels={
   'sellerfit-sales':'판매 기록',
   'sellerfit-goals':'판매 목표',
   'sellerfit-inventory-history':'재고 변경 내역',
+  'sellerfit-stock-alert-threshold':'재고 알림 기준',
 }
+const stockAlertStorageKey = 'sellerfit-stock-alert-threshold'
 const read = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback }
   catch { storageReadErrors.add(key); return fallback }
@@ -136,7 +144,7 @@ const readProducts = () => {
       stock,
       minStock: Number.isInteger(product.minStock) && product.minStock >= 0 ? product.minStock : 10,
       createdAt: typeof product.createdAt === 'string' && Number.isFinite(Date.parse(product.createdAt)) ? product.createdAt : '',
-      color: typeof product.color === 'string' && /^#[\da-f]{6}$/i.test(product.color) ? product.color : '#A9854E',
+      color: typeof product.color === 'string' && /^#[\da-f]{6}$/i.test(product.color) ? product.color : '#20C997',
     })
     return valid
   }, [])
@@ -188,6 +196,15 @@ const readGoals = () => {
   }
 }
 
+const readStockAlertThreshold = () => {
+  const stored = read(stockAlertStorageKey, 10)
+  if (!Number.isSafeInteger(stored) || stored < 0) {
+    storageReadErrors.add(stockAlertStorageKey)
+    return 10
+  }
+  return stored
+}
+
 const readInventoryHistory = () => {
   const stored = read('sellerfit-inventory-history', [])
   if (!Array.isArray(stored)) {
@@ -237,7 +254,7 @@ const blankProduct = () => ({
   feeRate: '0',
   stock: '',
   minStock: '10',
-  color: '#A9854E',
+  color: '#20C997',
 })
 
 const groupedInput = value => String(value ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')
@@ -258,6 +275,7 @@ export default function App(){
   const [products,setProducts]=useState(readProducts)
   const [sales,setSales]=useState(()=>readSales(products))
   const [goals,setGoals]=useState(readGoals)
+  const [stockAlertThreshold,setStockAlertThreshold]=useState(readStockAlertThreshold)
   const [inventoryHistory,setInventoryHistory]=useState(readInventoryHistory)
   const [dateRange,setDateRange]=useState(()=>({...monthRange(),mode:'this-month'}))
   const [toast,setToast]=useState(()=>{
@@ -317,21 +335,23 @@ export default function App(){
   const productStats=useMemo(()=>products.map(product=>{
     const productSales=periodSales.filter(sale=>sale.productId===product.id)
     return {
+      id:product.id,
       name:product.name,
       판매량:productSales.reduce((total,sale)=>total+sale.quantity,0),
       순이익:productSales.reduce((total,sale)=>total+saleProfit(sale,product)*sale.quantity,0),
     }
   }).filter(product=>product.판매량>0),[products,periodSales])
-  const quantityChart=useMemo(()=>productStats.map(({name,판매량})=>({name,판매량})).sort((a,b)=>b.판매량-a.판매량),[productStats])
-  const productChart=useMemo(()=>productStats.map(({name,순이익})=>({name,순이익})).sort((a,b)=>b.순이익-a.순이익),[productStats])
+  const quantityChart=useMemo(()=>productStats.map(({id,name,판매량})=>({id,name,판매량})).sort((a,b)=>b.판매량-a.판매량),[productStats])
+  const productChart=useMemo(()=>productStats.map(({id,name,순이익})=>({id,name,순이익})).sort((a,b)=>b.순이익-a.순이익),[productStats])
 
-  const persistData=(nextProducts,nextSales,nextGoals=goals,nextHistory=inventoryHistory)=>{
+  const persistData=(nextProducts,nextSales,nextGoals=goals,nextHistory=inventoryHistory,nextStockThreshold=stockAlertThreshold,includeStockThreshold=false)=>{
     const next={
       'sellerfit-products':nextProducts,
       'sellerfit-sales':nextSales,
       'sellerfit-goals':nextGoals,
       'sellerfit-inventory-history':nextHistory.slice(-500),
     }
+    if(includeStockThreshold)next[stockAlertStorageKey]=nextStockThreshold
     const result=writeJsonEntries(localStorage,Object.entries(next))
     if(!result.ok){
       notify(result.rollbackFailed
@@ -343,6 +363,7 @@ export default function App(){
     setSales(nextSales)
     setGoals(nextGoals)
     setInventoryHistory(nextHistory.slice(-500))
+    if(includeStockThreshold)setStockAlertThreshold(nextStockThreshold)
     return true
   }
   const persistProducts=(nextProducts,nextHistory=inventoryHistory)=>persistData(nextProducts,sales,goals,nextHistory)
@@ -351,10 +372,24 @@ export default function App(){
     notify('이번 달 판매 목표가 저장되었습니다.')
     return true
   }
+  const saveStockAlertThreshold=nextThreshold=>{
+    if(!Number.isSafeInteger(nextThreshold)||nextThreshold<0){
+      notify('재고 알림 기준은 0 이상의 정수로 입력해주세요.','error')
+      return false
+    }
+    const result=writeJsonEntries(localStorage,[[stockAlertStorageKey,nextThreshold]])
+    if(!result.ok){
+      notify('재고 알림 기준을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.','error')
+      return false
+    }
+    setStockAlertThreshold(nextThreshold)
+    notify('재고 알림 기준을 저장했습니다.')
+    return true
+  }
   const restoreBackup=input=>{
     try{
-      const restored=validateBackup(input,{products,sales,goals,inventoryHistory})
-      if(!persistData(restored.products,restored.sales,restored.goals,restored.inventoryHistory))return false
+      const restored=validateBackup(input,{products,sales,goals,inventoryHistory,stockAlertThreshold})
+      if(!persistData(restored.products,restored.sales,restored.goals,restored.inventoryHistory,restored.stockAlertThreshold,true))return false
       notify('백업 데이터를 복원했습니다.')
       return true
     }catch(error){
@@ -369,7 +404,7 @@ export default function App(){
   }
   const changeDateRange=(key,value)=>setDateRange(current=>({...current,mode:'custom',[key]:value}))
   const showLowStock=()=>{
-    setProductStockFilter('low')
+    setProductStockFilter('alert-low')
     setView('products')
   }
   const showProducts=()=>{
@@ -490,11 +525,11 @@ export default function App(){
         </div>
       </header>
       {!dateRangeValid&&<p className="period-error" role="alert">시작일과 종료일을 확인해주세요. 시작일은 종료일보다 늦을 수 없습니다.</p>}
-      <div hidden={view!=='dashboard'} className={view==='dashboard'?'page-enter':''}><Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} quantityChart={quantityChart} products={products} sales={sales} map={map} dateRangeValid={dateRangeValid} insights={insights} goals={goals} monthPerformance={monthPerformance} previousMonthPerformance={previousMonthPerformance} onSaveGoals={saveGoals} onProducts={showProducts} onLowStock={showLowStock} onSales={()=>setView('sales')}/></div>
-      <div hidden={view!=='products'} className={view==='products'?'page-enter':''}><Products products={products} sales={sales} stockFilter={productStockFilter} onStockFilterChange={setProductStockFilter} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/></div>
+      <div hidden={view!=='dashboard'} className={view==='dashboard'?'page-enter':''}><Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} quantityChart={quantityChart} products={products} sales={sales} map={map} dateRangeValid={dateRangeValid} insights={insights} goals={goals} stockAlertThreshold={stockAlertThreshold} monthPerformance={monthPerformance} previousMonthPerformance={previousMonthPerformance} onSaveGoals={saveGoals} onSaveStockAlertThreshold={saveStockAlertThreshold} onProducts={showProducts} onLowStock={showLowStock} onSales={()=>setView('sales')}/></div>
+      <div hidden={view!=='products'} className={view==='products'?'page-enter':''}><Products products={products} sales={sales} stockFilter={productStockFilter} stockAlertThreshold={stockAlertThreshold} onStockFilterChange={setProductStockFilter} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/></div>
       <div hidden={view!=='sales'} className={view==='sales'?'page-enter':''}><Sales sales={periodSales} totalSales={sales.length} products={products} map={map} dateRangeValid={dateRangeValid} onAdd={addSale} onUpdate={updateSale} onDelete={deleteSale} onExport={exportCsv}/></div>
       <div hidden={view!=='calculator'} className={view==='calculator'?'page-enter':''}><Calculator products={products}/></div>
-      <div hidden={view!=='data'} className={view==='data'?'page-enter':''}><DataManagement products={products} sales={sales} map={map} goals={goals} inventoryHistory={inventoryHistory} onRestore={restoreBackup} onNotify={notify}/></div>
+      <div hidden={view!=='data'} className={view==='data'?'page-enter':''}><DataManagement products={products} sales={sales} map={map} goals={goals} inventoryHistory={inventoryHistory} stockAlertThreshold={stockAlertThreshold} onRestore={restoreBackup} onNotify={notify}/></div>
       <div hidden={view!=='premium'} className={view==='premium'?'page-enter':''}><PremiumOverview/></div>
     </main>
     {toast&&<div className={`toast toast-${toast.type}`} role={toast.type==='error'?'alert':'status'}><span className="toast-mark" aria-hidden="true">{toast.type==='error'?'!':'✓'}</span>{toast.message}</div>}
@@ -572,9 +607,9 @@ function MarketToday(){
 
 function PanelHeader({title,subtitle,action}){return <div className="panel-header"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>}
 
-function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,map,dateRangeValid,insights,goals,monthPerformance,previousMonthPerformance,onSaveGoals,onProducts,onLowStock,onSales}){
+function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,map,dateRangeValid,insights,goals,stockAlertThreshold,monthPerformance,previousMonthPerformance,onSaveGoals,onSaveStockAlertThreshold,onProducts,onLowStock,onSales}){
   const netMargin=metrics.revenue?metrics.net/metrics.revenue*100:0
-  const lowStock=products.filter(product=>product.stock<=product.minStock).length
+  const lowStock=products.filter(product=>product.stock<=stockAlertThreshold).length
   const outOfStock=products.filter(product=>product.stock===0).length
   const cards=[
     ['전체 매출',money(metrics.revenue),'↗','green','조회 기간 기준'],
@@ -584,9 +619,8 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,ma
     ['총 판매 수수료',money(metrics.fee),'％','orange','고정·비례 수수료'],
     ['예상 순이익',money(metrics.net),'◎',metrics.net<0?'negative':'green',`${netMargin.toFixed(1)}% 마진`],
     ['등록 상품',`${products.length}개`,'□','violet','현재 등록 기준'],
-    ['재고 부족 상품',`${lowStock}개`,'!','negative',`품절 ${outOfStock}개 포함`],
+    ['재고 알림 대상',`${lowStock}개`,'!','negative',`기준 ${stockAlertThreshold}개 이하 · 품절 ${outOfStock}개`],
   ]
-  const stockProducts=[...products].sort((a,b)=>a.stock-b.stock).slice(0,4)
   const recentProducts=[...products].filter(product=>product.createdAt).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,4)
   const recentSales=[...sales].sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id)).slice(0,4)
   return <div className="dashboard">
@@ -615,6 +649,8 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,ma
     </section>
     <MonthlyGoalPanel key={`${goals.revenue}:${goals.netProfit}`} goals={goals} performance={monthPerformance} onSave={onSaveGoals}/>
     <MonthlyComparison current={monthPerformance} previous={previousMonthPerformance}/>
+    <PopularProducts quantityChart={quantityChart} productChart={productChart} products={products} onSales={onSales}/>
+    <SalesCalendar sales={sales} map={map}/>
     <section className="bottom-grid recent-work-grid">
       <article className="panel">
         <PanelHeader title="최근 등록 상품" subtitle="최근 추가한 상품" action={<button className="text-button" onClick={onProducts}>상품 관리</button>}/>
@@ -635,15 +671,14 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,ma
           ? <div className="chart-body chart-body-monthly">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={monthly} margin={{top:10,right:4,left:0,bottom:4}}>
-                <CartesianGrid stroke="#E5DECE" strokeDasharray="4 5" vertical={false}/>
+                <CartesianGrid stroke="#35413B" strokeDasharray="4 5" vertical={false}/>
                 <XAxis dataKey="month" axisLine={false} tickLine={false} tick={chartTick} tickMargin={10} minTickGap={18}/>
-                <CartesianGrid stroke="#E5DECE" strokeDasharray="4 5" vertical={false}/>
-                <YAxis yAxisId="revenue" domain={[0,'auto']} axisLine={false} tickLine={false} tick={{...chartTick,fill:'#28775D'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
-                <YAxis yAxisId="profit" orientation="right" axisLine={false} tickLine={false} tick={{...chartTick,fill:'#896B3D'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
-                <Tooltip {...chartTooltipProps} cursor={{fill:'#F1EBDD'}} formatter={value=>money(Number(value))}/>
-                <Legend align="center" verticalAlign="top" height={34} iconType="circle" iconSize={9} wrapperStyle={{fontSize:12,color:'#6F746B'}}/>
-                <Line yAxisId="revenue" type="monotone" dataKey="매출" name="매출" stroke="#28775D" strokeWidth={3} dot={{r:4,fill:'#28775D',stroke:'#FCFAF5',strokeWidth:2}} activeDot={{r:6,fill:'#28775D',stroke:'#FCFAF5',strokeWidth:2}}/>
-                <Line yAxisId="profit" type="monotone" dataKey="순이익" name="예상 순이익" stroke="#A9854E" strokeWidth={3} dot={{r:4,fill:'#A9854E',stroke:'#FCFAF5',strokeWidth:2}} activeDot={{r:6,fill:'#A9854E',stroke:'#FCFAF5',strokeWidth:2}}/>
+                <YAxis yAxisId="revenue" domain={[0,'auto']} axisLine={false} tickLine={false} tick={{...chartTick,fill:'#20C997'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
+                <YAxis yAxisId="profit" orientation="right" axisLine={false} tickLine={false} tick={{...chartTick,fill:'#A5B1AA'}} tickFormatter={compactMoney} tickMargin={8} width={54}/>
+                <Tooltip {...chartTooltipProps} cursor={{fill:'#1E3C31'}} formatter={value=>money(Number(value))}/>
+                <Legend align="center" verticalAlign="top" height={34} iconType="circle" iconSize={9} wrapperStyle={{fontSize:12,color:'#A5B1AA'}}/>
+                <Line yAxisId="revenue" type="monotone" dataKey="매출" name="매출" stroke="#20C997" strokeWidth={3} dot={{r:4,fill:'#20C997',stroke:'#242C28',strokeWidth:2}} activeDot={{r:6,fill:'#20C997',stroke:'#242C28',strokeWidth:2}}/>
+                <Line yAxisId="profit" type="monotone" dataKey="순이익" name="예상 순이익" stroke="#A5B1AA" strokeWidth={3} dot={{r:4,fill:'#A5B1AA',stroke:'#242C28',strokeWidth:2}} activeDot={{r:6,fill:'#A5B1AA',stroke:'#242C28',strokeWidth:2}}/>
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -655,12 +690,12 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,ma
           ? <div className="chart-body chart-body-products" style={{height:productChartHeight(quantityChart.length)}}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={quantityChart} layout="vertical" margin={{top:6,right:54,left:4,bottom:8}} barCategoryGap="24%">
-                <CartesianGrid stroke="#E5DECE" strokeDasharray="4 5" horizontal={false}/>
-                <XAxis type="number" domain={[0,'dataMax']} allowDecimals={false} tickCount={5} tick={chartTick} axisLine={{stroke:'#D3C8B3'}} tickLine={false} tickMargin={8}/>
+                <CartesianGrid stroke="#35413B" strokeDasharray="4 5" horizontal={false}/>
+                <XAxis type="number" domain={[0,'dataMax']} allowDecimals={false} tickCount={5} tick={chartTick} axisLine={{stroke:'#435149'}} tickLine={false} tickMargin={8}/>
                 <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={chartTick} tickFormatter={name=>name.length>8?`${name.slice(0,7)}…`:name} interval={0} width={112}/>
-                <Tooltip {...chartTooltipProps} cursor={{fill:'#F1EBDD'}} formatter={value=>[`${Number(value).toLocaleString('ko-KR')}개`,'판매 수량']}/>
-                <Bar dataKey="판매량" name="판매 수량" fill="#A9854E" radius={[0,8,8,0]} barSize={20} maxBarSize={24}>
-                  <LabelList dataKey="판매량" position="right" formatter={value=>`${Number(value).toLocaleString('ko-KR')}개`} fill="#5C574E" fontSize={12} fontWeight={700}/>
+                <Tooltip {...chartTooltipProps} cursor={{fill:'#1E3C31'}} formatter={value=>[`${Number(value).toLocaleString('ko-KR')}개`,'판매 수량']}/>
+                <Bar dataKey="판매량" name="판매 수량" fill="#20C997" radius={[0,8,8,0]} barSize={20} maxBarSize={24}>
+                  <LabelList dataKey="판매량" position="right" formatter={value=>`${Number(value).toLocaleString('ko-KR')}개`} fill="#F3F5F4" fontSize={12} fontWeight={700}/>
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
@@ -668,38 +703,27 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,ma
           : <EmptyState title="비교할 판매량이 없습니다" description="선택 기간에 판매된 상품이 없습니다."/>}
       </article>
     </section>
-    <section className="bottom-grid">
+    <section className="bottom-grid inventory-chart-grid">
       <article className="panel">
         <PanelHeader title="상품별 예상 순이익" subtitle="판매 수량과 판매 당시 입력 비용 기준"/>
         {productChart.length
           ? <div className="chart-body chart-body-products" style={{height:productChartHeight(productChart.length)}}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={productChart} layout="vertical" margin={{top:8,right:12,left:4,bottom:8}} barCategoryGap="24%">
-                <CartesianGrid stroke="#E5DECE" strokeDasharray="4 5" horizontal={false}/>
-                <XAxis type="number" domain={([minimum,maximum])=>[Math.min(0,minimum),Math.max(0,maximum)]} tickFormatter={compactMoney} tickCount={5} tick={chartTick} axisLine={{stroke:'#D3C8B3'}} tickLine={false} tickMargin={8}/>
+                <CartesianGrid stroke="#35413B" strokeDasharray="4 5" horizontal={false}/>
+                <XAxis type="number" domain={([minimum,maximum])=>[Math.min(0,minimum),Math.max(0,maximum)]} tickFormatter={compactMoney} tickCount={5} tick={chartTick} axisLine={{stroke:'#435149'}} tickLine={false} tickMargin={8}/>
                 <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={chartTick} tickFormatter={name=>name.length>8?`${name.slice(0,7)}…`:name} interval={0} width={112}/>
-                <ReferenceLine x={0} stroke="#9A917F" strokeWidth={1.5}/>
-                <Tooltip {...chartTooltipProps} cursor={{fill:'#F1EBDD'}} formatter={value=>[money(Number(value)),'예상 순이익']}/>
+                <ReferenceLine x={0} stroke="#819088" strokeWidth={1.5}/>
+                <Tooltip {...chartTooltipProps} cursor={{fill:'#1E3C31'}} formatter={value=>[money(Number(value)),'예상 순이익']}/>
                 <Bar dataKey="순이익" name="예상 순이익" radius={[0,8,8,0]} barSize={20} maxBarSize={24}>
-                  {productChart.map((entry,index)=><Cell key={`${entry.name}-${index}`} fill={entry.순이익<0?'#BD514A':'#A9854E'}/>)}
+                  {productChart.map((entry,index)=><Cell key={`${entry.name}-${index}`} fill={entry.순이익<0?'#EF6461':'#20C997'}/>)}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
           : <EmptyState title="분석할 판매 기록이 없습니다" description="선택 기간에 판매 기록을 등록하면 상품별 수익을 비교할 수 있습니다." actionLabel="판매 기록 추가" onAction={onSales}/>}
       </article>
-      <article className="panel">
-        <PanelHeader title="수익 상위 상품" subtitle="선택 기간의 순이익 기준" action={<button className="text-button" onClick={onProducts}>상품 관리</button>}/>
-        {productChart.length
-          ? <div className="ranking-list">{productChart.slice(0,4).map((product,index)=><div className="ranking-row" key={product.name}><span className={'rank rank-'+(index+1)}>{index+1}</span><div><strong>{product.name}</strong><small>판매 {quantityChart.find(item=>item.name===product.name)?.판매량??0}개</small></div><b>{money(product.순이익)}</b></div>)}</div>
-          : <EmptyState title="수익 데이터가 없습니다" description="판매 기록을 추가하면 수익 순위를 확인할 수 있습니다." actionLabel="판매 기록 추가" onAction={onSales}/>}
-      </article>
-      <article className="panel">
-        <PanelHeader title="재고 현황" subtitle={`${lowStock}개 부족 · ${outOfStock}개 품절`} action={<button className="text-button" onClick={onLowStock}>부족 상품 보기</button>}/>
-        {products.length
-          ? <div className="stock-list">{stockProducts.map(product=><div className="stock-row" key={product.id}>{productPhoto(product)?<img className="product-dot stock-product-image" src={productPhoto(product)} alt={productPhotoAlt(product)}/>:<span className="product-dot">{product.name[0]}</span>}<div><strong>{product.name}</strong><small>{product.category} · 최소 {product.minStock}개</small></div><span className={product.stock===0?'stock-out':product.stock<=product.minStock?'stock-low':'stock-ok'}>{product.stock===0?'품절':`${product.stock}개`}</span></div>)}</div>
-          : <EmptyState title="등록된 상품이 없습니다" description="상품을 추가하면 재고 현황을 관리할 수 있습니다." actionLabel="상품 등록" onAction={onProducts}/>}
-      </article>
+      <StockAlertPanel key={stockAlertThreshold} products={products} threshold={stockAlertThreshold} onSave={onSaveStockAlertThreshold} onViewAll={onLowStock}/>
     </section>
   </div>
 }
@@ -713,6 +737,171 @@ function MonthlyComparison({current,previous}){
       <ComparisonMetric label="판매량" current={current.quantity} previous={previous.quantity} format={value=>`${value.toLocaleString('ko-KR')}개`}/>
     </div>
   </section>
+}
+
+function PopularProducts({quantityChart,productChart,products,onSales}){
+  const productsById=new Map(products.map(product=>[product.id,product]))
+  const renderRanking=(items,kind)=>items.slice(0,5).map((item,index)=>{
+    const product=productsById.get(item.id)
+    if(!product)return null
+    const value=kind==='sales'?`${item.판매량.toLocaleString('ko-KR')}개`:`${money(item.순이익)}`
+    return <div className="popular-product-row" key={item.id}>
+      <span className={`rank rank-${index+1}`}>{index+1}</span>
+      <ProductImage product={product} className="popular-product-image"/>
+      <div><strong>{product.name}</strong><small>{product.category}</small></div>
+      <b className={kind==='profit'&&item.순이익<0?'loss-value':''}>{value}</b>
+    </div>
+  })
+
+  return <section className="panel popular-products-panel">
+    <PanelHeader title="인기 상품 TOP 5" subtitle="선택 기간의 판매량과 총 예상 순이익 기준"/>
+    {quantityChart.length
+      ? <div className="popular-ranking-grid">
+        <section className="popular-ranking">
+          <h3>판매량 순위</h3>
+          <div className="popular-ranking-list">{renderRanking(quantityChart,'sales')}</div>
+        </section>
+        <section className="popular-ranking">
+          <h3>총수익 순위</h3>
+          <div className="popular-ranking-list">{renderRanking(productChart,'profit')}</div>
+        </section>
+      </div>
+      : <EmptyState title="판매 데이터가 없습니다" description="판매 기록을 추가하면 판매량과 총수익 기준 TOP 5를 확인할 수 있습니다." actionLabel="판매 기록 추가" onAction={onSales}/>}
+  </section>
+}
+
+function SalesCalendar({sales,map}){
+  const [displayMonth,setDisplayMonth]=useState(()=>{
+    const current=new Date()
+    return new Date(current.getFullYear(),current.getMonth(),1)
+  })
+  const [selectedDate,setSelectedDate]=useState(today)
+  const year=displayMonth.getFullYear()
+  const month=displayMonth.getMonth()
+  const monthCells=useMemo(()=>buildMonthGrid(year,month),[year,month])
+  const dailySummary=useMemo(()=>summarizeSalesByDate(sales,sale=>{
+    const product=map.get(sale.productId)
+    return product?saleValues(sale,product).price*sale.quantity:0
+  }),[sales,map])
+  const selectedSales=sales.filter(sale=>sale.date===selectedDate)
+  const monthLabel=displayMonth.toLocaleDateString('ko-KR',{year:'numeric',month:'long'})
+  const moveMonth=offset=>{
+    const next=new Date(year,month+offset,1)
+    setDisplayMonth(next)
+    setSelectedDate(dateString(next))
+  }
+  const selectDate=date=>setSelectedDate(date)
+
+  return <section className="panel sales-calendar-panel">
+    <PanelHeader
+      title="판매 캘린더"
+      subtitle="날짜별 판매 건수와 매출을 확인하고 날짜를 선택하세요."
+      action={<div className="calendar-month-nav">
+        <button type="button" className="secondary-button" aria-label="이전 달" onClick={()=>moveMonth(-1)}>‹</button>
+        <strong>{monthLabel}</strong>
+        <button type="button" className="secondary-button" aria-label="다음 달" onClick={()=>moveMonth(1)}>›</button>
+      </div>}
+    />
+    <div className="sales-calendar">
+      <div className="calendar-weekdays" aria-hidden="true">{['일','월','화','수','목','금','토'].map(day=><span key={day}>{day}</span>)}</div>
+      <div className="calendar-days">
+        {monthCells.map((date,index)=>{
+          if(!date)return <span className="calendar-empty-cell" key={`empty-${index}`} aria-hidden="true"/>
+          const summary=dailySummary.get(date)
+          const selected=date===selectedDate
+          const isToday=date===today()
+          return <button
+            type="button"
+            className={`calendar-day${selected?' selected':''}${isToday?' today':''}${summary?' has-sales':''}`}
+            key={date}
+            aria-pressed={selected}
+            aria-label={`${date}${summary?` · 판매 ${summary.count}건 · 매출 ${money(summary.revenue)}`:' · 판매 기록 없음'}`}
+            onClick={()=>selectDate(date)}
+          >
+            <span className="calendar-day-number">{Number(date.slice(-2))}</span>
+            {summary&&<><small>{summary.count}건</small><strong>{compactMoney(summary.revenue)}</strong></>}
+          </button>
+        })}
+      </div>
+    </div>
+    <section className="calendar-selected-sales" aria-live="polite">
+      <div className="calendar-selected-heading">
+        <h3>{selectedDate} 판매 내역</h3>
+        <strong>{dailySummary.has(selectedDate)?`${dailySummary.get(selectedDate).count}건 · ${money(dailySummary.get(selectedDate).revenue)}`:'판매 없음'}</strong>
+      </div>
+      {selectedSales.length
+        ? <div className="calendar-sales-list">{selectedSales.map(sale=>{
+          const product=map.get(sale.productId)
+          if(!product)return null
+          const revenue=saleValues(sale,product).price*sale.quantity
+          return <div className="calendar-sale-row" key={sale.id}>
+            <ProductImage product={product} className="calendar-product-image"/>
+            <div><strong>{product.name}</strong><small>{sale.quantity}개 판매</small></div>
+            <b>{money(revenue)}</b>
+          </div>
+        })}</div>
+        : <p className="calendar-no-sales">선택한 날짜에 등록된 판매 기록이 없습니다.</p>}
+    </section>
+  </section>
+}
+
+function StockAlertPanel({products,threshold,onSave,onViewAll}){
+  const [draft,setDraft]=useState(String(threshold))
+  const lowProducts=products.filter(product=>product.stock>0&&product.stock<=threshold).sort((a,b)=>a.stock-b.stock)
+  const outProducts=products.filter(product=>product.stock===0)
+  const save=event=>{
+    event.preventDefault()
+    const value=draft.trim()===''?NaN:Number(draft)
+    if(!Number.isSafeInteger(value)||value<0){onSave(value);return}
+    onSave(value)
+  }
+
+  return <section className="panel stock-alert-panel">
+    <PanelHeader
+      title="재고 부족 알림"
+      subtitle={`기준 ${threshold}개 이하 ${lowProducts.length}개 · 품절 ${outProducts.length}개`}
+      action={<button type="button" className="text-button" onClick={onViewAll}>상품 목록 보기</button>}
+    />
+    <form className="stock-alert-settings" onSubmit={save}>
+      <label className="field">
+        <span>재고 알림 기준 수량</span>
+        <input aria-label="재고 알림 기준 수량" type="number" min="0" step="1" required value={draft} onChange={event=>setDraft(event.target.value)}/>
+      </label>
+      <button type="submit" className="secondary-button">기준 저장</button>
+      <small>설정한 수량 이하의 상품을 알립니다. 상품별 최소 재고 설정은 그대로 유지됩니다.</small>
+    </form>
+    <div className="stock-alert-columns">
+      <section className="stock-alert-group">
+        <h3>기준 이하 재고 <span>{lowProducts.length}</span></h3>
+        {lowProducts.length
+          ? <div className="stock-alert-list">{lowProducts.slice(0,5).map(product=><StockAlertRow product={product} key={product.id}/>)}</div>
+          : <p className="stock-alert-empty">기준 이하 재고 상품이 없습니다.</p>}
+      </section>
+      <section className="stock-alert-group out-of-stock-group">
+        <h3>품절 <span>{outProducts.length}</span></h3>
+        {outProducts.length
+          ? <div className="stock-alert-list">{outProducts.slice(0,5).map(product=><StockAlertRow product={product} key={product.id}/>)}</div>
+          : <p className="stock-alert-empty">품절 상품이 없습니다.</p>}
+      </section>
+    </div>
+  </section>
+}
+
+function StockAlertRow({product}){
+  return <div className="stock-alert-row">
+    <ProductImage product={product} className="stock-alert-image"/>
+    <div><strong>{product.name}</strong><small>{product.category}</small></div>
+    <span className={product.stock===0?'stock-out':'stock-low'}>{product.stock===0?'품절':'재고 '+product.stock+'개'}</span>
+  </div>
+}
+
+function ProductImage({product,className}){
+  return <img
+    className={`product-image ${className}`}
+    src={productPhoto(product)}
+    alt={productPhotoAlt(product)}
+    loading="lazy"
+  />
 }
 
 function ComparisonMetric({label,current,previous,format}){
@@ -767,7 +956,7 @@ function EmptyState({title,description,actionLabel,onAction}){
   return <div className="empty-state"><strong>{title}</strong><p>{description}</p>{actionLabel&&<button className="text-button" onClick={onAction}>{actionLabel} →</button>}</div>
 }
 
-function Products({products,sales,stockFilter,onStockFilterChange,onAdd,onUpdate,onDelete,onNotify}){
+function Products({products,sales,stockFilter,stockAlertThreshold,onStockFilterChange,onAdd,onUpdate,onDelete,onNotify}){
   const [form,setForm]=useState(blankProduct)
   const [editing,setEditing]=useState(null)
   const [query,setQuery]=useState('')
@@ -788,6 +977,7 @@ function Products({products,sales,stockFilter,onStockFilterChange,onAdd,onUpdate
       const matchesCategory=!categoryFilter||product.category===categoryFilter
       const matchesStock=!stockFilter
         ||(stockFilter==='low'&&product.stock<=product.minStock)
+        ||(stockFilter==='alert-low'&&product.stock<=stockAlertThreshold)
         ||(stockFilter==='out'&&product.stock===0)
         ||(stockFilter==='high-profit'&&margin(product)>=30)
       return matchesName&&matchesCategory&&matchesStock
@@ -800,7 +990,7 @@ function Products({products,sales,stockFilter,onStockFilterChange,onAdd,onUpdate
       'price-asc':(a,b)=>a.price-b.price,
     }
     return visible.sort(comparators[sortBy]??((a,b)=>a.name.localeCompare(b.name,'ko')))
-  },[products,query,categoryFilter,stockFilter,sortBy])
+  },[products,query,categoryFilter,stockFilter,sortBy,stockAlertThreshold])
   const maxProfitMagnitude=Math.max(0,...filteredProducts.map(product=>Math.abs(profit(product))))
   const feeRateValue=form.feeRate===''?0:Number(form.feeRate)
   const previewReady=['cost','price','shipping','fee'].every(field=>form[field]!==''&&Number.isFinite(Number(form[field]))&&Number(form[field])>=0)
@@ -808,7 +998,8 @@ function Products({products,sales,stockFilter,onStockFilterChange,onAdd,onUpdate
     &&Number.isFinite(feeRateValue)
     &&feeRateValue>=0
     &&feeRateValue<100
-  const previewImage=form.image||referenceProductPhotos[form.name]||''
+  const previewProductImage={...form,name:form.name}
+  const previewImage=productPhoto(previewProductImage)
   const previewProduct=previewReady?{
     cost:Number(form.cost),
     price:Number(form.price),
@@ -913,16 +1104,14 @@ function Products({products,sales,stockFilter,onStockFilterChange,onAdd,onUpdate
         <div className="field full">
           <span>상품 사진 <small>(선택 · JPG, PNG, WebP · 최대 10MB)</small></span>
           <div className="product-image-control">
-            {previewImage
-              ? <img className="product-image-preview" src={previewImage} alt={form.image?'상품 사진 미리보기':'참고용 스톡 이미지'}/>
-              : <div className="product-image-placeholder" aria-hidden="true">사진</div>}
+            <img className="product-image product-image-preview" src={previewImage} alt={productPhotoAlt(previewProductImage)}/>
             <div className="product-image-actions">
               <label className="secondary-button image-select-button">
                 {imageLoading?'사진 처리 중…':form.image?'사진 변경':'사진 선택'}
                 <input type="file" accept="image/jpeg,image/png,image/webp" onChange={changeImage} disabled={imageLoading}/>
               </label>
               {form.image&&<button type="button" className="text-button image-remove-button" onClick={()=>setForm({...form,image:''})}>사진 삭제</button>}
-              <small>{!form.image&&previewImage?'참고용 스톡 이미지이며 상품 데이터에는 저장되지 않습니다.':'업로드 사진은 압축 후 이 브라우저에만 저장됩니다.'}</small>
+              <small>{form.image?'업로드 사진은 압축 후 이 브라우저에만 저장됩니다.':referenceProductPhoto(previewProductImage)?'참고용 이미지이며 상품 데이터에는 저장되지 않습니다.':'사진이 없을 때는 기본 이미지를 표시합니다.'}</small>
             </div>
           </div>
           {imageError&&<p className="form-warning" role="alert">{imageError}</p>}
@@ -993,6 +1182,7 @@ function Products({products,sales,stockFilter,onStockFilterChange,onAdd,onUpdate
           <select value={stockFilter} onChange={e=>onStockFilterChange(e.target.value)} aria-label="재고 및 수익 필터">
             <option value="">전체 상품</option>
             <option value="low">최소 재고 이하</option>
+            <option value="alert-low">알림 기준 이하</option>
             <option value="out">품절 상품</option>
             <option value="high-profit">수익률 30% 이상</option>
           </select>
@@ -1004,13 +1194,10 @@ function Products({products,sales,stockFilter,onStockFilterChange,onAdd,onUpdate
           <table className="product-list-table">
             <thead><tr><th>상품명</th><th>원가</th><th>판매 가격</th><th>예상 순이익</th><th>수익률</th><th>누적 판매</th><th>현재 재고</th><th><span className="visually-hidden">관리</span></th></tr></thead>
             <tbody>{filteredProducts.map(product=>{
-              const photo=productPhoto(product)
               return <tr key={product.id}>
               <td><div className="table-product">
-                {photo
-                  ? <img className="product-table-image" src={photo} alt={productPhotoAlt(product)}/>
-                  : <span className="product-dot">{product.name[0]}</span>}
-                <div><strong>{product.name}</strong><small>{product.category}</small>{!product.image&&photo&&<small className="photo-source-label">참고용 스톡 이미지</small>}{product.description&&<small className="product-description">{product.description}</small>}</div>
+                <ProductImage product={product} className="product-table-image"/>
+                <div><strong>{product.name}</strong><small>{product.category}</small>{!product.image&&<small className="photo-source-label">{referenceProductPhoto(product)?'참고용 스톡 이미지':'기본 이미지'}</small>}{product.description&&<small className="product-description">{product.description}</small>}</div>
               </div></td>
               <td>{money(product.cost)}</td>
               <td>{money(product.price)}</td>
@@ -1209,7 +1396,7 @@ function Calculator({products}){
   </div>
 }
 
-function DataManagement({products,sales,map,goals,inventoryHistory,onRestore,onNotify}){
+function DataManagement({products,sales,map,goals,inventoryHistory,stockAlertThreshold,onRestore,onNotify}){
   const exportProducts=()=>{
     const rows=[
       ['상품 ID','상품명','카테고리','원가','판매 가격','배송비','고정 수수료','수수료율(%)','재고','최소 재고','예상 순이익','수익률(%)'],
@@ -1234,7 +1421,7 @@ function DataManagement({products,sales,map,goals,inventoryHistory,onRestore,onN
       ?{schemaVersion:1,kind,products}
       :kind==='sales'
         ?{schemaVersion:1,kind,sales}
-        :{schemaVersion:1,kind:'all',products,sales,goals,inventoryHistory}
+        :{schemaVersion:1,kind:'all',products,sales,goals,inventoryHistory,stockAlertThreshold}
     downloadFile(`sellerfit-${kind}-backup.json`,JSON.stringify(payload,null,2),'application/json;charset=utf-8')
   }
   const importJson=async event=>{

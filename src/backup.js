@@ -76,6 +76,13 @@ function validateGoals(value) {
   return { revenue: value.revenue, netProfit: value.netProfit }
 }
 
+function validateStockAlertThreshold(value) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error('재고 알림 기준은 0 이상의 정수여야 합니다.')
+  }
+  return value
+}
+
 function validateHistory(value) {
   if (!Array.isArray(value)) throw new Error('재고 변경 기록 형식이 올바르지 않습니다.')
   return value.map(event => {
@@ -110,8 +117,13 @@ export function validateBackup(input, current) {
   const inventoryHistory = input.kind === 'all'
     ? validateHistory(input.inventoryHistory)
     : current.inventoryHistory.filter(event => products.some(product => product.id === event.productId))
+  const stockAlertThreshold = input.kind === 'all' && input.stockAlertThreshold !== undefined
+    ? validateStockAlertThreshold(input.stockAlertThreshold)
+    : Number.isSafeInteger(current.stockAlertThreshold) && current.stockAlertThreshold >= 0
+      ? current.stockAlertThreshold
+      : 10
 
-  return { products, sales, goals, inventoryHistory }
+  return { products, sales, goals, inventoryHistory, stockAlertThreshold }
 }
 
 export function toCsv(rows) {

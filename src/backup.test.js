@@ -23,6 +23,30 @@ test('validates and normalizes a complete backup before restore', () => {
   assert.equal(restored.products[0].minStock, 10)
   assert.equal(restored.sales[0].productId, '5')
   assert.deepEqual(restored.goals, { revenue: 1000, netProfit: 200 })
+  assert.equal(restored.stockAlertThreshold, 10)
+})
+
+test('restores a validated stock alert threshold from full backups', () => {
+  const restored = validateBackup({
+    schemaVersion: 1,
+    kind: 'all',
+    products: current.products,
+    sales: [],
+    goals: current.goals,
+    inventoryHistory: [],
+    stockAlertThreshold: 4,
+  }, { ...current, stockAlertThreshold: 10 })
+
+  assert.equal(restored.stockAlertThreshold, 4)
+  assert.throws(() => validateBackup({
+    schemaVersion: 1,
+    kind: 'all',
+    products: current.products,
+    sales: [],
+    goals: current.goals,
+    inventoryHistory: [],
+    stockAlertThreshold: -1,
+  }, current), /재고 알림 기준/)
 })
 
 test('rejects invalid sale links and malformed data without partial restore', () => {
