@@ -149,6 +149,7 @@ const blankProduct = () => ({
 
 export default function App(){
   const [view,setView]=useState('dashboard')
+  const [mobileMenuOpen,setMobileMenuOpen]=useState(false)
   const [products,setProducts]=useState(readProducts)
   const [sales,setSales]=useState(readSales)
   const [dateRange,setDateRange]=useState(()=>({...monthRange(),mode:'this-month'}))
@@ -295,10 +296,10 @@ export default function App(){
     ['dashboard','dashboard','대시보드'],['products','products','상품 관리'],['sales','sales','판매 기록'],['calculator','calculator','수익 계산기'],
   ]
   return <div className="app-shell">
-    <aside className="sidebar">
+    <aside className={`sidebar${mobileMenuOpen?' mobile-open':''}`}>
       <button className="logo" onClick={()=>setView('dashboard')} aria-label="SELLERFIT 대시보드로 이동"><span className="logo-mark"><i/><i/><i/></span><span>SELLERFIT</span></button>
       <p className="nav-caption">WORKSPACE</p>
-      <nav className="side-nav" aria-label="주요 메뉴">{nav.map(([id,icon,label])=><button key={id} className={'nav-item '+(view===id?'active':'')} aria-label={label} aria-current={view===id?'page':undefined} onClick={()=>setView(id)}><NavIcon name={icon}/><span>{label}</span></button>)}</nav>
+      <nav id="primary-navigation" className="side-nav" aria-label="주요 메뉴">{nav.map(([id,icon,label])=><button key={id} className={'nav-item '+(view===id?'active':'')} aria-label={label} aria-current={view===id?'page':undefined} onClick={()=>{setView(id);setMobileMenuOpen(false)}}><NavIcon name={icon}/><span>{label}</span></button>)}</nav>
       <MarketToday/>
       <div className="sidebar-foot"><span className="avatar">고</span><div><strong>고서율</strong><small>판매자 계정</small></div><button className="profile-menu" aria-label="계정 메뉴">···</button></div>
     </aside>
@@ -306,6 +307,7 @@ export default function App(){
       <header className="topbar">
         <div className="page-title"><p className="page-kicker"><span>SELLERFIT</span><span aria-hidden="true">/</span>{nav.find(n=>n[0]===view)?.[2]}</p><h1>{nav.find(n=>n[0]===view)?.[2]}</h1></div>
         <div className="top-actions">
+          <button type="button" className="mobile-menu-toggle secondary-button" aria-expanded={mobileMenuOpen} aria-controls="primary-navigation" onClick={()=>setMobileMenuOpen(open=>!open)}>{mobileMenuOpen?'메뉴 닫기':'메뉴'}</button>
           <label className="period-picker">
             <span>조회 기간</span>
             <select value={dateRange.mode} onChange={e=>choosePeriod(e.target.value)} aria-label="조회 기간">
@@ -324,10 +326,12 @@ export default function App(){
         </div>
       </header>
       {!dateRangeValid&&<p className="period-error" role="alert">시작일과 종료일을 확인해주세요. 시작일은 종료일보다 늦을 수 없습니다.</p>}
-      {view==='dashboard'&&<Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} quantityChart={quantityChart} products={products} dateRangeValid={dateRangeValid} onProducts={()=>setView('products')} onSales={()=>setView('sales')}/>}
-      {view==='products'&&<Products products={products} sales={sales} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/>}
-      {view==='sales'&&<Sales sales={periodSales} totalSales={sales.length} products={products} map={map} dateRangeValid={dateRangeValid} onAdd={addSale} onUpdate={updateSale} onDelete={deleteSale} onExport={exportCsv}/>}
-      {view==='calculator'&&<Calculator products={products}/>}
+      <div key={view} className="page-enter">
+        {view==='dashboard'&&<Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} quantityChart={quantityChart} products={products} dateRangeValid={dateRangeValid} onProducts={()=>setView('products')} onSales={()=>setView('sales')}/>}
+        {view==='products'&&<Products products={products} sales={sales} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/>}
+        {view==='sales'&&<Sales sales={periodSales} totalSales={sales.length} products={products} map={map} dateRangeValid={dateRangeValid} onAdd={addSale} onUpdate={updateSale} onDelete={deleteSale} onExport={exportCsv}/>}
+        {view==='calculator'&&<Calculator products={products}/>}
+      </div>
     </main>
     {toast&&<div className={`toast toast-${toast.type}`} role={toast.type==='error'?'alert':'status'}><span className="toast-mark" aria-hidden="true">{toast.type==='error'?'!':'✓'}</span>{toast.message}</div>}
   </div>
