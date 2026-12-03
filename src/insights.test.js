@@ -30,7 +30,8 @@ test('insights report only products and inventory conditions supported by saved 
   const insights = analyzeInsights(products, sales, new Date(2026, 2, 15))
 
   assert.equal(insights.bestSeller.product.id, 'a')
-  assert.equal(insights.highestProfit.product.id, 'a')
+  assert.equal(insights.highestProfit.id, 'a')
+  assert.equal(insights.highestSalesProfit.product.id, 'a')
   assert.deepEqual(insights.lossProducts.map(product => product.id), ['b'])
   assert.deepEqual(insights.lowStock.map(product => product.id), ['a'])
   assert.equal(insights.increasing, null)
@@ -42,7 +43,16 @@ test('does not invent sales insights when no sale data exists', () => {
   const insights = analyzeInsights(products, [], new Date(2026, 2, 15))
 
   assert.equal(insights.bestSeller, null)
-  assert.equal(insights.highestProfit, null)
+  assert.equal(insights.highestProfit.id, 'a')
+  assert.equal(insights.highestSalesProfit, null)
   assert.equal(insights.hasSalesData, false)
   assert.ok(insights.recommendations.some(item => item.includes('판매 기록이 없어')))
+})
+
+test('estimates remaining target sales only from positive current-month sale profit', () => {
+  const withData = analyzeInsights(products, sales, new Date(2026, 2, 15), { netProfit: 1000 })
+  const noData = analyzeInsights(products, [], new Date(2026, 2, 15), { netProfit: 1000 })
+
+  assert.ok(withData.recommendations.some(item => item.includes('약 2개 추가 판매')))
+  assert.ok(noData.recommendations.some(item => item.includes('양수인 판매 실적이 쌓인 뒤')))
 })

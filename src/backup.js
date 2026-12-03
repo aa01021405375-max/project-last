@@ -116,7 +116,8 @@ export function validateBackup(input, current) {
 
 export function toCsv(rows) {
   return `\ufeff${rows.map(row => row.map(value => {
-    const text = String(value ?? '')
+    const raw = String(value ?? '')
+    const text = typeof value === 'string' && /^[\t\r ]*[=+\-@]/.test(raw) ? `'${raw}` : raw
     return `"${text.replace(/"/g, '""')}"`
   }).join(',')).join('\r\n')}`
 }

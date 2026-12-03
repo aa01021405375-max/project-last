@@ -39,4 +39,5 @@ test('rejects invalid sale links and malformed data without partial restore', ()
 
 test('quotes and escapes CSV values', () => {
   assert.equal(toCsv([['상품명', '수량'], ['머그, "도자기"', 2]]), '\ufeff"상품명","수량"\r\n"머그, ""도자기""","2"')
+  assert.equal(toCsv([['상품명'], ['=HYPERLINK("https://example.com")']]), '\ufeff"상품명"\r\n"\'=HYPERLINK(""https://example.com"")"')
 })

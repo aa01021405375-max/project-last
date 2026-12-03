@@ -45,6 +45,12 @@ const chartTooltipProps={
   itemStyle:{color:'#59685F',padding:'2px 0'},
 }
 const storageReadErrors=new Set()
+const storageLabels={
+  'sellerfit-products':'상품',
+  'sellerfit-sales':'판매 기록',
+  'sellerfit-goals':'판매 목표',
+  'sellerfit-inventory-history':'재고 변경 내역',
+}
 const read = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback }
   catch { storageReadErrors.add(key); return fallback }
@@ -96,18 +102,24 @@ const snapshotSaleValues = values => ({
 })
 const readProducts = () => {
   const stored = read('sellerfit-products', [])
-  if (!Array.isArray(stored)) return []
+  if (!Array.isArray(stored)) {
+    storageReadErrors.add('sellerfit-products')
+    return []
+  }
 
   const ids = new Set()
-  return stored.reduce((valid, product) => {
-    if (!product || typeof product !== 'object') return valid
+  let invalid=false
+  const result=stored.reduce((valid, product) => {
+    const reject=()=>{invalid=true;return valid}
+    if (!product || typeof product !== 'object') return reject()
     const { id, name, category, cost, price, shipping, fee, stock } = product
     const feeRate = product.feeRate ?? 0
     const numericValues = [cost, price, shipping, fee, feeRate, stock]
-    if ((typeof id !== 'string' && typeof id !== 'number') || !String(id).trim()) return valid
-    if (typeof name !== 'string' || !name.trim() || typeof category !== 'string' || !category.trim()) return valid
-    if (!numericValues.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return valid
-    if (price <= 0 || feeRate >= 100 || !Number.isInteger(stock) || ids.has(String(id))) return valid
+    if ((typeof id !== 'string' && typeof id !== 'number') || !String(id).trim()) return reject()
+    if (typeof name !== 'string' || !name.trim() || typeof category !== 'string' || !category.trim()) return reject()
+    if (!numericValues.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return reject()
+    if (price <= 0 || feeRate >= 100 || !Number.isInteger(stock) || ids.has(String(id))) return reject()
+    if(product.minStock!==undefined&&(!Number.isInteger(product.minStock)||product.minStock<0))invalid=true
 
     ids.add(String(id))
     valid.push({
@@ -128,13 +140,20 @@ const readProducts = () => {
     })
     return valid
   }, [])
+  if(invalid)storageReadErrors.add('sellerfit-products')
+  return result
 }
 
-const readSales = () => {
+const readSales = products => {
   const stored = read('sellerfit-sales', [])
-  if (!Array.isArray(stored)) return []
+  if (!Array.isArray(stored)) {
+    storageReadErrors.add('sellerfit-sales')
+    return []
+  }
 
-  return stored.filter(sale =>
+  const productIds=new Set(products.map(product=>product.id))
+  const snapshotFields=['unitPrice','unitCost','unitShipping','unitFee','unitFeeRate']
+  const valid=stored.filter(sale =>
     sale
     && typeof sale === 'object'
     && (typeof sale.id === 'string' || typeof sale.id === 'number')
@@ -142,8 +161,14 @@ const readSales = () => {
     && Number.isInteger(sale.quantity)
     && sale.quantity > 0
     && typeof sale.date === 'string'
-    && isValidDate(sale.date),
-  ).map(sale=>({
+    && isValidDate(sale.date)
+    && productIds.has(String(sale.productId))
+    && snapshotFields.every(field=>sale[field]===undefined||(typeof sale[field]==='number'&&Number.isFinite(sale[field])&&sale[field]>=0))
+    && (sale.unitPrice===undefined||sale.unitPrice>0)
+    && (sale.unitFeeRate===undefined||sale.unitFeeRate<100),
+  )
+  if(valid.length!==stored.length)storageReadErrors.add('sellerfit-sales')
+  return valid.map(sale=>({
     ...sale,
     id:String(sale.id),
     productId:String(sale.productId),
@@ -152,7 +177,11 @@ const readSales = () => {
 
 const readGoals = () => {
   const stored = read('sellerfit-goals', {})
-  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return { revenue: 0, netProfit: 0 }
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+    storageReadErrors.add('sellerfit-goals')
+    return { revenue: 0, netProfit: 0 }
+  }
+  if(Object.keys(stored).length&&(!Number.isSafeInteger(stored.revenue)||stored.revenue<0||!Number.isSafeInteger(stored.netProfit)||stored.netProfit<0))storageReadErrors.add('sellerfit-goals')
   return {
     revenue: Number.isSafeInteger(stored.revenue) && stored.revenue >= 0 ? stored.revenue : 0,
     netProfit: Number.isSafeInteger(stored.netProfit) && stored.netProfit >= 0 ? stored.netProfit : 0,
@@ -161,8 +190,11 @@ const readGoals = () => {
 
 const readInventoryHistory = () => {
   const stored = read('sellerfit-inventory-history', [])
-  if (!Array.isArray(stored)) return []
-  return stored.filter(event =>
+  if (!Array.isArray(stored)) {
+    storageReadErrors.add('sellerfit-inventory-history')
+    return []
+  }
+  const valid=stored.filter(event =>
     event
     && typeof event === 'object'
     && typeof event.id === 'string'
@@ -170,8 +202,11 @@ const readInventoryHistory = () => {
     && typeof event.productName === 'string'
     && typeof event.action === 'string'
     && Number.isInteger(event.delta)
-    && typeof event.createdAt === 'string',
-  ).slice(-500)
+    && typeof event.createdAt === 'string'
+    && Number.isFinite(Date.parse(event.createdAt)),
+  )
+  if(valid.length!==stored.length)storageReadErrors.add('sellerfit-inventory-history')
+  return valid.slice(-500)
 }
 
 const inventoryChanges = (before,after,action) => {
@@ -220,23 +255,33 @@ function MoneyInput({value,onChange,...props}){
 export default function App(){
   const [view,setView]=useState('dashboard')
   const [mobileMenuOpen,setMobileMenuOpen]=useState(false)
-  const [productsInitialStockFilter,setProductsInitialStockFilter]=useState('')
   const [products,setProducts]=useState(readProducts)
-  const [sales,setSales]=useState(readSales)
+  const [sales,setSales]=useState(()=>readSales(products))
   const [goals,setGoals]=useState(readGoals)
   const [inventoryHistory,setInventoryHistory]=useState(readInventoryHistory)
   const [dateRange,setDateRange]=useState(()=>({...monthRange(),mode:'this-month'}))
-  const [toast,setToast]=useState('')
-  useEffect(()=>{
-    if(storageReadErrors.size)notify(`일부 저장 데이터(${[...storageReadErrors].join(', ')})를 읽지 못해 기본값으로 표시합니다. 백업 파일이 있다면 복원해주세요.`,'error')
-  },[])
+  const [toast,setToast]=useState(()=>{
+    if(!storageReadErrors.size)return ''
+    const labels=[...storageReadErrors].map(key=>storageLabels[key]??'저장 데이터').join(', ')
+    return {message:`${labels} 일부를 읽지 못해 올바른 항목만 표시합니다. 백업 파일이 있다면 복원해주세요.`,type:'error'}
+  })
+  const notify=(message,type='success')=>setToast({message,type})
+  const [productStockFilter,setProductStockFilter]=useState('')
+  const [monthKeys]=useState(()=>{
+    const now=new Date()
+    return {
+      current:dateString(now).slice(0,7),
+      previous:dateString(new Date(now.getFullYear(),now.getMonth()-1,1)).slice(0,7),
+    }
+  })
+  const [analysisDate]=useState(()=>new Date())
   useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(null),2500);return()=>clearTimeout(t)},[toast])
   const map=useMemo(()=>new Map(products.map(p=>[p.id,p])),[products])
-  const currentMonth=dateString(new Date()).slice(0,7)
-  const previousMonth=monthRange(-1).start.slice(0,7)
+  const currentMonth=monthKeys.current
+  const previousMonth=monthKeys.previous
   const monthPerformance=useMemo(()=>monthlyPerformance(sales,map,currentMonth),[sales,map,currentMonth])
   const previousMonthPerformance=useMemo(()=>monthlyPerformance(sales,map,previousMonth),[sales,map,previousMonth])
-  const insights=useMemo(()=>analyzeInsights(products,sales),[products,sales])
+  const insights=useMemo(()=>analyzeInsights(products,sales,analysisDate,goals),[products,sales,analysisDate,goals])
   const dateRangeValid=dateRange.mode==='all'||Boolean(dateRange.start&&dateRange.end&&dateRange.start<=dateRange.end)
   const periodSales=useMemo(()=>{
     if(!dateRangeValid)return []
@@ -280,7 +325,6 @@ export default function App(){
   const quantityChart=useMemo(()=>productStats.map(({name,판매량})=>({name,판매량})).sort((a,b)=>b.판매량-a.판매량),[productStats])
   const productChart=useMemo(()=>productStats.map(({name,순이익})=>({name,순이익})).sort((a,b)=>b.순이익-a.순이익),[productStats])
 
-  const notify=(message,type='success')=>setToast({message,type})
   const persistData=(nextProducts,nextSales,nextGoals=goals,nextHistory=inventoryHistory)=>{
     const next={
       'sellerfit-products':nextProducts,
@@ -325,11 +369,11 @@ export default function App(){
   }
   const changeDateRange=(key,value)=>setDateRange(current=>({...current,mode:'custom',[key]:value}))
   const showLowStock=()=>{
-    setProductsInitialStockFilter('low')
+    setProductStockFilter('low')
     setView('products')
   }
   const showProducts=()=>{
-    setProductsInitialStockFilter('')
+    setProductStockFilter('')
     setView('products')
   }
   const addProduct=p=>{
@@ -395,6 +439,7 @@ export default function App(){
   const deleteSale=s=>{
     const previous=sales.find(sale=>sale.id===s.id)
     if(!previous){notify('삭제할 판매 기록을 찾을 수 없습니다.','error');return false}
+    if(!window.confirm('이 판매 기록을 삭제하고 해당 수량을 재고에 복구할까요?'))return false
     const result=applySaleInventory(products,previous,null)
     if(!result.ok){inventoryFailure(result);return false}
     const nextSales=sales.filter(sale=>sale.id!==s.id)
@@ -412,15 +457,15 @@ export default function App(){
   }
 
   const nav=[
-    ['dashboard','dashboard','대시보드'],['products','products','상품 관리'],['sales','sales','판매 기록'],['calculator','calculator','수익 계산기'],['data','data','데이터 백업'],
+    ['dashboard','dashboard','대시보드'],['products','products','상품 관리'],['sales','sales','판매 기록'],['calculator','calculator','수익 계산기'],['data','data','데이터 백업'],['premium','premium','SELLERFIT PRO'],
   ]
   return <div className="app-shell">
     <aside className={`sidebar${mobileMenuOpen?' mobile-open':''}`}>
-      <button className="logo" onClick={()=>{setProductsInitialStockFilter('');setView('dashboard')}} aria-label="SELLERFIT 대시보드로 이동"><span className="logo-mark"><i/><i/><i/></span><span>SELLERFIT</span></button>
-      <p className="nav-caption">WORKSPACE</p>
-      <nav id="primary-navigation" className="side-nav" aria-label="주요 메뉴">{nav.map(([id,icon,label])=><button key={id} className={'nav-item '+(view===id?'active':'')} aria-label={label} aria-current={view===id?'page':undefined} onClick={()=>{setView(id);if(id==='products')setProductsInitialStockFilter('');setMobileMenuOpen(false)}}><NavIcon name={icon}/><span>{label}</span></button>)}</nav>
+      <button className="logo" onClick={()=>{setProductStockFilter('');setView('dashboard')}} aria-label="SELLERFIT 대시보드로 이동"><span className="logo-mark"><i/><i/><i/></span><span>SELLERFIT</span></button>
+      <p className="nav-caption">작업 공간</p>
+      <nav id="primary-navigation" className="side-nav" aria-label="주요 메뉴">{nav.map(([id,icon,label])=><button key={id} className={'nav-item '+(view===id?'active':'')} aria-label={label} aria-current={view===id?'page':undefined} onClick={()=>{setView(id);if(id==='products')setProductStockFilter('');setMobileMenuOpen(false)}}><NavIcon name={icon}/><span>{label}</span></button>)}</nav>
       <MarketToday/>
-      <div className="sidebar-foot"><span className="avatar">고</span><div><strong>고서율</strong><small>판매자 계정</small></div><button className="profile-menu" aria-label="계정 메뉴">···</button></div>
+      <div className="sidebar-foot"><span className="avatar">고</span><div><strong>고서율</strong><small>판매자 계정</small></div></div>
     </aside>
     <main className="main-content">
       <header className="topbar">
@@ -446,10 +491,11 @@ export default function App(){
       </header>
       {!dateRangeValid&&<p className="period-error" role="alert">시작일과 종료일을 확인해주세요. 시작일은 종료일보다 늦을 수 없습니다.</p>}
       <div hidden={view!=='dashboard'} className={view==='dashboard'?'page-enter':''}><Dashboard metrics={{...metrics,net}} monthly={monthly} productChart={productChart} quantityChart={quantityChart} products={products} sales={sales} map={map} dateRangeValid={dateRangeValid} insights={insights} goals={goals} monthPerformance={monthPerformance} previousMonthPerformance={previousMonthPerformance} onSaveGoals={saveGoals} onProducts={showProducts} onLowStock={showLowStock} onSales={()=>setView('sales')}/></div>
-      <div hidden={view!=='products'} className={view==='products'?'page-enter':''}><Products products={products} sales={sales} initialStockFilter={productsInitialStockFilter} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/></div>
+      <div hidden={view!=='products'} className={view==='products'?'page-enter':''}><Products products={products} sales={sales} stockFilter={productStockFilter} onStockFilterChange={setProductStockFilter} onAdd={addProduct} onUpdate={updateProduct} onDelete={deleteProduct} onNotify={notify}/></div>
       <div hidden={view!=='sales'} className={view==='sales'?'page-enter':''}><Sales sales={periodSales} totalSales={sales.length} products={products} map={map} dateRangeValid={dateRangeValid} onAdd={addSale} onUpdate={updateSale} onDelete={deleteSale} onExport={exportCsv}/></div>
       <div hidden={view!=='calculator'} className={view==='calculator'?'page-enter':''}><Calculator products={products}/></div>
       <div hidden={view!=='data'} className={view==='data'?'page-enter':''}><DataManagement products={products} sales={sales} map={map} goals={goals} inventoryHistory={inventoryHistory} onRestore={restoreBackup} onNotify={notify}/></div>
+      <div hidden={view!=='premium'} className={view==='premium'?'page-enter':''}><PremiumOverview/></div>
     </main>
     {toast&&<div className={`toast toast-${toast.type}`} role={toast.type==='error'?'alert':'status'}><span className="toast-mark" aria-hidden="true">{toast.type==='error'?'!':'✓'}</span>{toast.message}</div>}
   </div>
@@ -462,21 +508,21 @@ function NavIcon({name}){
     sales:<><path d="M5 17 10 12l3 3 6-7"/><path d="M14 8h5v5"/></>,
     calculator:<><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></>,
     data:<><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></>,
+    premium:<><path d="m12 3 2.6 5.3 5.9.9-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.2 5.9-.9L12 3Z"/></>,
   }
   return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
 
 function MarketToday(){
+  const apiKey=import.meta.env.VITE_FINNHUB_API_KEY
   const [quotes,setQuotes]=useState({})
-  const [status,setStatus]=useState('loading')
+  const [status,setStatus]=useState(apiKey?'loading':'missing-key')
   const [refreshKey,setRefreshKey]=useState(0)
   useEffect(()=>{
-    const apiKey=import.meta.env.VITE_FINNHUB_API_KEY
-    if(!apiKey){setStatus('missing-key');return}
+    if(!apiKey)return
     const controller=new AbortController()
     let active=true
     const load=async()=>{
-      setStatus('loading')
       const results=await Promise.allSettled(['AAPL','MSFT'].map(async symbol=>{
         const params=new URLSearchParams({symbol,token:apiKey})
         const response=await fetch(`https://finnhub.io/api/v1/quote?${params}`,{signal:controller.signal})
@@ -498,22 +544,22 @@ function MarketToday(){
     load().catch(()=>{if(active)setStatus('error')})
     const interval=window.setInterval(()=>load().catch(()=>{if(active)setStatus('error')}),60000)
     return()=>{active=false;controller.abort();window.clearInterval(interval)}
-  },[refreshKey])
+  },[refreshKey,apiKey])
 
   const symbols=['AAPL','MSFT']
   const message=status==='missing-key'
-    ? 'Set VITE_FINNHUB_API_KEY in .env.local'
-    : status==='loading'?'Fetching latest quotes…'
-      : status==='error'?'Quotes unavailable. Try again.'
-        : status==='partial'?'Some quotes are temporarily unavailable.':'US stocks · refreshes every minute'
+    ? '시세 조회 설정이 없습니다.'
+    : status==='loading'?'시세를 불러오는 중입니다…'
+      : status==='error'?'시세를 불러오지 못했습니다. 다시 시도해주세요.'
+        : status==='partial'?'일부 시세를 불러오지 못했습니다.':'미국 증시 참고 · 1분마다 갱신'
 
-  return <section className="market-card" aria-label="Market Today stock quotes">
-    <div className="market-heading"><div><span className="market-pulse"/><strong>Market Today</strong></div><button type="button" className="market-refresh" onClick={()=>setRefreshKey(value=>value+1)} aria-label="Refresh market quotes" title="Refresh quotes">↻</button></div>
+  return <section className="market-card" aria-label="미국 증시 시세">
+    <div className="market-heading"><div><span className="market-pulse"/><strong>미국 증시 참고</strong></div><button type="button" className="market-refresh" onClick={()=>{if(apiKey)setStatus('loading');setRefreshKey(value=>value+1)}} aria-label="시세 새로고침" title="시세 새로고침">↻</button></div>
     <div className="market-quotes">
       {symbols.map(symbol=>{
         const quote=quotes[symbol]
         return <div className="market-quote" key={symbol}>
-          <div className="market-symbol"><strong>{symbol}</strong><small>{symbol==='AAPL'?'Apple':'Microsoft'}</small></div>
+          <div className="market-symbol"><strong>{symbol}</strong><small>{symbol==='AAPL'?'애플':'마이크로소프트'}</small></div>
           {quote
             ? <div className="market-value"><strong>${quote.price.toFixed(2)}</strong><small className={quote.changePercent>=0?'market-up':'market-down'}>{quote.changePercent>=0?'+':''}{quote.changePercent.toFixed(2)}%</small></div>
             : <span className={status==='loading'?'market-skeleton':'market-unavailable'}>{status==='loading'?'·····':'—'}</span>}
@@ -558,15 +604,16 @@ function Dashboard({metrics,monthly,productChart,quantityChart,products,sales,ma
       <PanelHeader title="SELLERFIT INSIGHT" subtitle="저장된 상품·판매 기록을 바탕으로 계산한 규칙 기반 분석"/>
       <div className="insight-grid">
         <div><span>가장 많이 판매</span><strong>{insights.bestSeller?insights.bestSeller.product.name:'판매 데이터 부족'}</strong><small>{insights.bestSeller?`${insights.bestSeller.quantity.toLocaleString('ko-KR')}개 판매`:'판매 기록을 추가하면 확인할 수 있습니다.'}</small></div>
-        <div><span>판매 누적 예상 순이익 1위</span><strong>{insights.highestProfit?insights.highestProfit.product.name:'판매 데이터 부족'}</strong><small>{insights.highestProfit?money(insights.highestProfit.netProfit):'판매 기록을 추가하면 확인할 수 있습니다.'}</small></div>
+        <div><span>상품당 예상 순이익 1위</span><strong>{insights.highestProfit?insights.highestProfit.name:'상품 데이터 부족'}</strong><small>{insights.highestProfit?`${money(profit(insights.highestProfit))} · 1개 판매 기준`:'상품을 등록하면 비교할 수 있습니다.'}</small></div>
         <div><span>현재 입력 기준 수익률 1위</span><strong>{insights.highestMargin?insights.highestMargin.name:'상품 데이터 부족'}</strong><small>{insights.highestMargin?`${margin(insights.highestMargin).toFixed(1)}%`: '상품을 등록하면 비교할 수 있습니다.'}</small></div>
         <div><span>수익성 점검</span><strong>{insights.lossProducts.length?`${insights.lossProducts.length}개 손실 예상`:insights.lowProfitProducts.length?`${insights.lowProfitProducts.length}개 저수익`: '손실·저수익 상품 없음'}</strong><small>{[...insights.lossProducts,...insights.lowProfitProducts].slice(0,2).map(product=>product.name).join(', ')||'현재 등록된 상품의 입력 비용 기준'}</small></div>
         <div><span>재고 확인</span><strong>{insights.lowStock.length?`${insights.lowStock.length}개 재고 부족`: '부족 상품 없음'}</strong><small>{insights.lowStock.slice(0,2).map(product=>product.name).join(', ')||'최소 재고 기준'}</small></div>
-        <div><span>최근 판매량 변화</span><strong>{insights.increasing?`${insights.increasing.product.name} 증가`:insights.decreasing?`${insights.decreasing.product.name} 감소`:'비교 데이터 부족'}</strong><small>{insights.increasing?`직전 30일 ${insights.increasing.previous}개 → 최근 30일 ${insights.increasing.recent}개`:insights.decreasing?`직전 30일 ${insights.decreasing.previous}개 → 최근 30일 ${insights.decreasing.recent}개`:'서로 다른 30일 구간의 판매가 있어야 비교됩니다.'}</small></div>
+        <div><span>최근 판매량 증가</span><strong>{insights.increasing?insights.increasing.product.name:'비교 데이터 부족'}</strong><small>{insights.increasing?`직전 30일 ${insights.increasing.previous}개 → 최근 30일 ${insights.increasing.recent}개`:'증가 여부 판단에 필요한 기간별 판매 기록이 없습니다.'}</small></div>
+        <div><span>최근 판매량 감소</span><strong>{insights.decreasing?insights.decreasing.product.name:'비교 데이터 부족'}</strong><small>{insights.decreasing?`직전 30일 ${insights.decreasing.previous}개 → 최근 30일 ${insights.decreasing.recent}개`:'감소 여부 판단에 필요한 기간별 판매 기록이 없습니다.'}</small></div>
       </div>
       <ul className="insight-recommendations">{insights.recommendations.length?insights.recommendations.map((item,index)=><li key={`${index}-${item}`}>{item}</li>):<li>현재 등록된 데이터에서 추가 권장 사항을 찾지 못했습니다.</li>}</ul>
     </section>
-    <MonthlyGoalPanel goals={goals} performance={monthPerformance} onSave={onSaveGoals}/>
+    <MonthlyGoalPanel key={`${goals.revenue}:${goals.netProfit}`} goals={goals} performance={monthPerformance} onSave={onSaveGoals}/>
     <MonthlyComparison current={monthPerformance} previous={previousMonthPerformance}/>
     <section className="bottom-grid recent-work-grid">
       <article className="panel">
@@ -681,7 +728,6 @@ function ComparisonMetric({label,current,previous,format}){
 
 function MonthlyGoalPanel({goals,performance,onSave}){
   const [draft,setDraft]=useState(()=>({revenue:String(goals.revenue),netProfit:String(goals.netProfit)}))
-  useEffect(()=>setDraft({revenue:String(goals.revenue),netProfit:String(goals.netProfit)}),[goals])
   const submit=event=>{
     event.preventDefault()
     const revenue=Number(draft.revenue)
@@ -720,16 +766,14 @@ function EmptyState({title,description,actionLabel,onAction}){
   return <div className="empty-state"><strong>{title}</strong><p>{description}</p>{actionLabel&&<button className="text-button" onClick={onAction}>{actionLabel} →</button>}</div>
 }
 
-function Products({products,sales,initialStockFilter,onAdd,onUpdate,onDelete,onNotify}){
+function Products({products,sales,stockFilter,onStockFilterChange,onAdd,onUpdate,onDelete,onNotify}){
   const [form,setForm]=useState(blankProduct)
   const [editing,setEditing]=useState(null)
   const [query,setQuery]=useState('')
   const [categoryFilter,setCategoryFilter]=useState('')
   const [sortBy,setSortBy]=useState('profit-desc')
-  const [stockFilter,setStockFilter]=useState(initialStockFilter)
   const [imageError,setImageError]=useState('')
   const [imageLoading,setImageLoading]=useState(false)
-  useEffect(()=>setStockFilter(initialStockFilter),[initialStockFilter])
   const categories=[...new Set(products.map(product=>product.category))].sort((a,b)=>a.localeCompare(b,'ko'))
   const soldByProduct=useMemo(()=>sales.reduce((totals,sale)=>{
     totals.set(sale.productId,(totals.get(sale.productId)??0)+sale.quantity)
@@ -945,14 +989,14 @@ function Products({products,sales,initialStockFilter,onAdd,onUpdate,onDelete,onN
         </label>
         <label className="product-filter">
           <span className="visually-hidden">재고 및 수익 필터</span>
-          <select value={stockFilter} onChange={e=>setStockFilter(e.target.value)} aria-label="재고 및 수익 필터">
+          <select value={stockFilter} onChange={e=>onStockFilterChange(e.target.value)} aria-label="재고 및 수익 필터">
             <option value="">전체 상품</option>
             <option value="low">최소 재고 이하</option>
             <option value="out">품절 상품</option>
             <option value="high-profit">수익률 30% 이상</option>
           </select>
         </label>
-        {(query||categoryFilter||stockFilter)&&<button type="button" className="text-button filter-reset" onClick={()=>{setQuery('');setCategoryFilter('');setStockFilter('')}}>검색·필터 초기화</button>}
+        {(query||categoryFilter||stockFilter)&&<button type="button" className="text-button filter-reset" onClick={()=>{setQuery('');setCategoryFilter('');onStockFilterChange('');setSortBy('profit-desc')}}>검색·필터 초기화</button>}
       </div>
       {filteredProducts.length
         ? <div className="table-wrap product-table-wrap">
@@ -1084,10 +1128,8 @@ function Sales({sales,totalSales,products,map,dateRangeValid,onAdd,onUpdate,onDe
 function Calculator({products}){
   const [id,setId]=useState(products[0]?.id||''),[target,setTarget]=useState('35')
   const [fixedCost,setFixedCost]=useState('')
-  useEffect(()=>{
-    if(!products.some(product=>product.id===id))setId(products[0]?.id||'')
-  },[products,id])
-  const p=products.find(x=>x.id===id)
+  const selectedId=products.some(product=>product.id===id)?id:products[0]?.id||''
+  const p=products.find(x=>x.id===selectedId)
   const targetNumber=Number(target)
   const validTarget=target!==''&&Number.isFinite(targetNumber)&&targetNumber>=0&&targetNumber<100
   const targetPrice=p&&validTarget?priceForTargetMargin(p,targetNumber):null
@@ -1103,7 +1145,7 @@ function Calculator({products}){
       <PanelHeader title="상품 수익 계산" subtitle="판매 과정에서 입력한 비용을 반영한 예상 금액입니다."/>
       <label className="field full calculator-select">
         <span>분석할 상품</span>
-        <select value={id} onChange={e=>setId(e.target.value)}>{products.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        <select value={selectedId} onChange={e=>setId(e.target.value)}>{products.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
       </label>
       {p?<>
         <div className="calculation-list">
@@ -1245,6 +1287,40 @@ function DataManagement({products,sales,map,goals,inventoryHistory,onRestore,onN
           </table>
         </div>
         :<EmptyState title="재고 변경 내역이 없습니다" description="상품을 등록하거나 판매 기록을 추가하면 변경 내역이 저장됩니다."/>}
+    </section>
+  </div>
+}
+
+function PremiumOverview(){
+  const freeFeatures=[
+    ['상품·재고 관리','상품 비용, 수수료, 최소 재고와 판매에 따른 재고 변동을 관리합니다.'],
+    ['판매 기록·기본 통계','판매 날짜별 조회, 월별 실적과 기본 상품별 매출·예상 수익을 확인합니다.'],
+    ['수익 계산·SELLERFIT INSIGHT','판매 입력 비용을 바탕으로 예상 수익과 규칙 기반 분석을 제공합니다.'],
+    ['목표·백업','월간 매출/순이익 목표를 저장하고 CSV·JSON 데이터 백업을 이용할 수 있습니다.'],
+  ]
+  const candidates=[
+    '고급 기간별·상품별 비교 리포트',
+    '수익성과 판매 추세를 결합한 상세 인사이트',
+    '목표 성과 분석 및 맞춤형 리포트',
+    '대용량 데이터와 다중 기기 동기화 검토',
+  ]
+  return <div className="premium-overview">
+    <section className="panel premium-hero">
+      <span className="premium-eyebrow">SELLERFIT PRO · 서비스 확장 안내</span>
+      <h2>성장에 필요한 기능을 단계적으로 확장합니다</h2>
+      <p>현재는 브라우저 저장 기반의 무료 프로토타입입니다. 아래 안내는 확장 방향을 소개하며, 요금제·결제·기능 잠금은 연결되어 있지 않습니다.</p>
+      <span className="premium-status">결제 및 구독 미구현</span>
+    </section>
+    <section className="panel">
+      <PanelHeader title="현재 무료로 제공" subtitle="지금 메뉴에서 사용할 수 있는 기능"/>
+      <div className="premium-feature-grid">{freeFeatures.map(([title,description])=><article key={title}>
+        <span className="premium-check" aria-hidden="true">✓</span><strong>{title}</strong><p>{description}</p>
+      </article>)}</div>
+    </section>
+    <section className="panel">
+      <PanelHeader title="향후 프리미엄 확장 후보" subtitle="아직 유료 기능이 아니며, 현재 기능을 제한하지 않습니다."/>
+      <div className="premium-candidate-list">{candidates.map(item=><div key={item}><span>{item}</span><small>검토 후보 · 현재 제공/과금하지 않음</small></div>)}</div>
+      <p className="premium-note">이 화면은 서비스 방향 안내용입니다. 실제 구독, 결제, 프리미엄 전용 분석은 구현되어 있지 않습니다.</p>
     </section>
   </div>
 }
